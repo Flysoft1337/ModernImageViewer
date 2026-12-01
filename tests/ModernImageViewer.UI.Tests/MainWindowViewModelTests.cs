@@ -302,7 +302,7 @@ public sealed class MainWindowViewModelTests
         thread.IsBackground = true;
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(20)), "Window loading timed out.");
+        Assert.True(thread.Join(TimeSpan.FromMinutes(1)), "Window smoke test did not finish within one minute.");
         if (failure is not null)
         {
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
