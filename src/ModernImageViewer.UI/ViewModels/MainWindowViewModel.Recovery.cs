@@ -1,9 +1,21 @@
 using System.IO;
 
+using ModernImageViewer.Application.Images;
+
 namespace ModernImageViewer.UI.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
+    private bool _isPreparingImage;
+    private Guid? _cancelledFrameSource;
+
+    private bool IsOpeningImage => _isPreparingImage || _isIndexingFolder
+        || (_refreshCancellation is { IsCancellationRequested: false } && _browseSession.IsIndexing)
+        || Presentation.Status == ImageOpenStatus.Loading;
+
+    public bool CanCancelImageLoading => !_disposed && !IsChangingFile && IsOpeningImage;
+    public string CancelImageLoadingLabel => Text("Browsing_CancelLoading");
+
     public string RetryBrowsingLabel => Text("Browsing_Retry");
     public string SkipFailedImageLabel => Text("Browsing_SkipFailedImage");
 
@@ -12,6 +24,21 @@ public sealed partial class MainWindowViewModel
         && (_statusMessage.Retry is not null || (_statusMessage.Key is null && _coordinator.CanRetryFailedOpen));
 
     public bool CanSkipFailedImage => GetSkipTarget() is not null;
+
+    internal async Task CancelImageLoadingAsync()
+    {
+        if (!CanCancelImageLoading) { return; }
+
+        IsSlideshowPlaying = false;
+        CancelFolderWork();
+        _refreshCancellation?.Cancel();
+        _refreshCancellation = null;
+        _cancelledFrameSource = Presentation.Sequence is null ? null : Presentation.Source?.Identity;
+        _coordinator.CancelImageLoad(_browseSession);
+        ShowMessage("Status_LoadingCancelled");
+        NotifyAll();
+        await _coordinator.RestoreCurrentFileFramesAsync();
+    }
 
     internal async Task RetryBrowsingAsync()
     {

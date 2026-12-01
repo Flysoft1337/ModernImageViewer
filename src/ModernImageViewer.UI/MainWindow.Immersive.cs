@@ -144,7 +144,7 @@ public partial class MainWindow
             || LoadingOverlay.IsMouseOver || MessageOverlay.IsMouseOver
             || Toolbar.IsKeyboardFocusWithin || InformationPanel.IsKeyboardFocusWithin
             || Filmstrip.IsKeyboardFocusWithin || PreviewStatusOverlay.IsKeyboardFocusWithin || MessageOverlay.IsKeyboardFocusWithin
-            || StatusBar.IsKeyboardFocusWithin)
+            || LoadingOverlay.IsKeyboardFocusWithin || StatusBar.IsKeyboardFocusWithin)
         {
             return;
         }

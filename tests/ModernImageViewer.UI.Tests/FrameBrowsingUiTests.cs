@@ -16,6 +16,7 @@ using ModernImageViewer.Application.Images;
 using ModernImageViewer.Application.Integration;
 using ModernImageViewer.Application.Settings;
 using ModernImageViewer.Imaging;
+using ModernImageViewer.UI.Commands;
 using ModernImageViewer.UI.Controls;
 using ModernImageViewer.UI.Localization;
 using ModernImageViewer.UI.Themes;
@@ -128,6 +129,59 @@ public sealed class FrameBrowsingUiTests
         Assert.Equal(1, model.ActiveFrameControllers);
         Assert.Equal(paths[0], model.CurrentFilePath);
         Assert.Equal((byte)30, model.CurrentImage!.Pixels.Span[2]);
+    }
+
+    [Fact]
+    public async Task CancellingFirstPickerLoadUnlocksOpenBeforeTheDecoderReturns()
+    {
+        Session pending = new(ImageSequenceKind.Animation) { HoldFrames = true };
+        using ImageOpenCoordinator coordinator = new(new Picker("pending.gif"), new Decoder(pending));
+        using MainWindowViewModel model = new(new Localization(), coordinator, new());
+        AsyncRelayCommand command = Assert.IsType<AsyncRelayCommand>(model.OpenCommand);
+        Task open = command.ExecuteAsync();
+        Assert.False(command.CanExecute(null));
+        Assert.True(model.CanCancelImageLoading);
+
+        try
+        {
+            await model.CancelImageLoadingAsync();
+            await open.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            Assert.True(command.CanExecute(null));
+            Assert.False(model.HasImage);
+            Assert.Empty(model.BrowseItems);
+            Assert.Equal(ImageOpenStatus.Empty, model.Presentation.Status);
+            Assert.True(pending.Requests[0].Token.IsCancellationRequested);
+        }
+        finally { pending.Requests[0].Complete(); }
+    }
+
+    [Fact]
+    public async Task CancellingNewImageRestoresFrameSessionAtTheDisplayedFrame()
+    {
+        Session first = new(ImageSequenceKind.Animation);
+        Session pending = new(ImageSequenceKind.Animation) { HoldFrames = true };
+        Session restored = new(ImageSequenceKind.Animation);
+        using ImageOpenCoordinator coordinator = new(new Picker(), new Decoder(first, pending, restored));
+        using MainWindowViewModel model = new(new Localization(), coordinator, new());
+        Assert.True(await model.OpenPathAsync("frames.gif"));
+        await coordinator.WaitForIndexingAsync(TestContext.Current.CancellationToken);
+        Assert.True(await model.SeekFrameAsync(1));
+        PixelBuffer image = model.CurrentImage!;
+        Task<bool> open = model.OpenPathAsync("pending.gif");
+
+        await model.CancelImageLoadingAsync();
+
+        Assert.True(first.Disposed);
+        Assert.True(coordinator.HasFrameSession);
+        Assert.Same(image, model.CurrentImage);
+        Assert.Equal(1, model.Presentation.FrameIndex);
+        Assert.False(model.IsAnimationPlaying);
+        PixelBuffer late = pending.Requests[0].Complete();
+        Assert.False(await open);
+        Assert.True(pending.Disposed);
+        Assert.Throws<ObjectDisposedException>(() => late.Pixels);
+        Assert.True(await model.SeekFrameAsync(2));
+        Assert.Equal(2, restored.Requests[0].Index);
     }
 
     [Fact]
@@ -338,6 +392,7 @@ public sealed class FrameBrowsingUiTests
             VerifyBrowsingTabOrder(window, model, themes, localization);
             VerifyBrowsingAccessibility(window, model, localization);
             VerifyBrowsingRecovery(window, model, localization, coordinator, browse, decoder);
+            VerifyImageLoadingCancellation(window, model, localization, decoder);
             OpenSelection(coordinator, browse, "frames.gif");
             Drain(window);
             Assert.True(window.IsActive);
@@ -665,6 +720,63 @@ public sealed class FrameBrowsingUiTests
         Assert.True(viewport.IsKeyboardFocused);
     }
 
+    private static void VerifyImageLoadingCancellation(MainWindow window, MainWindowViewModel model,
+        LocalizationService localization, Decoder decoder)
+    {
+        const string pending = "pending.png";
+        decoder.DelayedImagePath = Path.GetFullPath(pending);
+        ImageViewport viewport = (ImageViewport)window.FindName("Viewport");
+        Button cancel = (Button)window.FindName("CancelImageLoadingButton");
+        PixelBuffer image = model.CurrentImage!;
+        string position = model.PositionText;
+        viewport.ZoomIn();
+        viewport.RotateRight();
+        string zoom = model.ZoomText;
+        ViewOrientation orientation = viewport.Orientation;
+
+        Assert.False(model.OpenPathAsync(pending).IsCompleted);
+        Drain(window);
+        Assert.True(cancel.IsVisible);
+        Assert.Equal(localization.GetString("Browsing_CancelLoading"), AutomationProperties.GetName(cancel));
+        Assert.True(cancel.Focus());
+        string? output = Environment.GetEnvironmentVariable("MIV_UI_SCREENSHOT_DIRECTORY");
+        if (!string.IsNullOrWhiteSpace(output))
+        {
+            Directory.CreateDirectory(output);
+            typeof(MainWindowViewModelTests).GetMethod("SaveScreenshot", BindingFlags.Static | BindingFlags.NonPublic)!
+                .Invoke(null, [window, Path.Combine(output, "cancel-image-loading-720x480.png")]);
+        }
+
+        cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Drain(window);
+        Assert.False(cancel.IsVisible);
+        Assert.True(viewport.IsKeyboardFocused);
+        Assert.Same(image, model.CurrentImage);
+        Assert.Equal(position, model.PositionText);
+        Assert.Equal(zoom, model.ZoomText);
+        Assert.Equal(orientation, viewport.Orientation);
+
+        Invoke(window, "ToggleFullScreen");
+        try
+        {
+            Assert.False(model.OpenPathAsync(pending).IsCompleted);
+            Drain(window);
+            KeyEventArgs escape = new(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), 0, Key.Escape);
+            Invoke(window, "OnPreviewKeyDown", window, escape);
+            Drain(window);
+            Assert.True(escape.Handled);
+            Assert.True(model.IsFullScreen);
+            Assert.False(cancel.IsVisible);
+            Assert.Same(image, model.CurrentImage);
+            Assert.Equal(position, model.PositionText);
+        }
+        finally
+        {
+            Invoke(window, "ToggleFullScreen");
+            Drain(window);
+        }
+    }
+
     private static void PressFocusShortcut(MainWindow window)
     {
         KeyEventArgs args = new(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), 0, Key.F8)
@@ -956,9 +1068,9 @@ public sealed class FrameBrowsingUiTests
     private static void Invoke(MainWindow window, string name, params object?[] args) =>
         typeof(MainWindow).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)!.Invoke(window, args);
 
-    private sealed class Picker : IImageFilePicker
+    private sealed class Picker(string? path = null) : IImageFilePicker
     {
-        public Task<string?> PickImageAsync(CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+        public Task<string?> PickImageAsync(CancellationToken cancellationToken) => Task.FromResult(path);
     }
 
     private sealed class Decoder(params IImageFrameSession?[] sessions) : IImageDecoder, IImageFrameDecoder
@@ -967,8 +1079,10 @@ public sealed class FrameBrowsingUiTests
         public int StaticCalls { get; private set; }
         public bool LimitSessionOpen { get; set; }
         public string? CorruptPath { get; set; }
+        public string? DelayedImagePath { get; set; }
         public Task<IImageFrameSession?> TryOpenFrameSessionAsync(string path, CancellationToken cancellationToken)
         {
+            if (Path.GetFullPath(path) == DelayedImagePath) { return Task.FromResult<IImageFrameSession?>(null); }
             if (path == CorruptPath)
             {
                 return Task.FromException<IImageFrameSession?>(new ImageDecodeException(ImageOpenError.CorruptFile));
@@ -982,6 +1096,10 @@ public sealed class FrameBrowsingUiTests
         }
         public Task<PixelBuffer> DecodeAsync(string path, CancellationToken cancellationToken)
         {
+            if (Path.GetFullPath(path) == DelayedImagePath)
+            {
+                return new TaskCompletionSource<PixelBuffer>().Task.WaitAsync(cancellationToken);
+            }
             StaticCalls++;
             return Task.FromResult(FrameViewportTests.Pixels(77));
         }

@@ -143,6 +143,12 @@ public sealed partial class ImageBrowseSession
         }
     }
 
+    internal void DiscardPreparedSnapshot()
+    {
+        _prepareGeneration++;
+        _prepared = null;
+    }
+
     public void Commit(string path, bool refresh = false)
     {
         string fullPath = Path.GetFullPath(path);
@@ -271,11 +277,16 @@ public sealed partial class ImageBrowseSession
         IsIndexing = false;
     }
 
-    public async Task RefreshAsync(CancellationToken cancellationToken)
+    public Task RefreshAsync(CancellationToken cancellationToken) => RefreshCoreAsync(commit: true, cancellationToken);
+
+    internal Task<BrowseSnapshot?> ReadRefreshSnapshotAsync(CancellationToken cancellationToken) =>
+        RefreshCoreAsync(commit: false, cancellationToken);
+
+    private async Task<BrowseSnapshot?> RefreshCoreAsync(bool commit, CancellationToken cancellationToken)
     {
         if (CurrentPath is not { } path)
         {
-            return;
+            return null;
         }
         InvalidateSorting();
         long revision = ++_revision;
@@ -295,10 +306,9 @@ public sealed partial class ImageBrowseSession
                 }).ToArray(), true, mode, descending)
                 : EnumerateSnapshot(directory, path, mode, descending, cancellationToken), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            if (revision == _revision)
-            {
-                CommitSnapshot(snapshot, path);
-            }
+            if (revision != _revision) { return null; }
+            if (commit) { CommitSnapshot(snapshot, path); }
+            return snapshot;
         }
         finally
         {

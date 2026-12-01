@@ -38,31 +38,38 @@ public sealed partial class ImageOpenCoordinator
 
     public async Task RestoreCurrentFileFramesAsync(CancellationToken cancellationToken = default)
     {
-        if (State is not { Sequence: { } sequence, FilePath: { } path } current || decoder is not IImageFrameDecoder frameDecoder)
+        if (_frameSession is not null || State is not { Sequence: { } sequence, FilePath: { } path } current
+            || decoder is not IImageFrameDecoder frameDecoder)
         {
             return;
         }
+        long version = RequestVersion;
+        bool IsCurrent() => !_disposed && !cancellationToken.IsCancellationRequested && version == RequestVersion
+            && ReferenceEquals(State, current) && _frameSession is null;
         IImageFrameSession? session = null;
         try
         {
             session = await frameDecoder.TryOpenFrameSessionAsync(path, cancellationToken);
-            if (_disposed || cancellationToken.IsCancellationRequested) { return; }
-            if (session is not null && session.Info.Kind == sequence.Kind && session.Info.Count == sequence.Count)
-            {
-                _frameSession = session;
-                session = null;
-            }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ImageDecodeException
             or ImageSizeLimitExceededException)
         {
             // Retain the current pixels if the original frame session cannot be reopened.
         }
-        finally
+        if (!IsCurrent())
+        {
+            session?.Dispose();
+            return;
+        }
+        if (session is not null && session.Info.Kind == sequence.Kind && session.Info.Count == sequence.Count
+            && (current.Image?.SourceFileStamp is not { } stamp || stamp == session.FileStamp))
+        {
+            _frameSession = session;
+        }
+        else
         {
             session?.Dispose();
         }
-        if (_disposed) { return; }
         State = _frameSession is null
             ? current with { Sequence = null, FrameIndex = 0, IsSequenceUnavailable = true }
             : current with { Sequence = _frameSession.Info };

@@ -71,7 +71,11 @@ public sealed partial class MainWindowViewModel
             using CancellationTokenSource cancellation = new();
             _folderCancellation = cancellation;
             OnPropertyChanged(nameof(CanChangeFile));
-            try { await _coordinator.OpenMemoryAsync(image, _browseSession, cancellation.Token); }
+            try
+            {
+                CancellationToken token = cancellation.Token;
+                await _coordinator.OpenMemoryAsync(image, _browseSession, token).WaitAsync(token);
+            }
             finally
             {
                 if (ReferenceEquals(_folderCancellation, cancellation))
