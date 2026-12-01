@@ -424,7 +424,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
             }
             _isPreparingImage = false;
             bool opened = await _coordinator.OpenCandidatesAsync(candidates, _browseSession,
-                selection: paths.Count > 1, resetSelection: true, cancellationToken: token).WaitAsync(token);
+                selection: paths.Count > 1, resetSelection: true, cancellationToken: token);
             if (opened && version == _inputVersion
                 && (request.RejectedCount > 0 || candidates.Length < request.Paths.Count || _coordinator.SkippedCandidateCount > 0))
             {

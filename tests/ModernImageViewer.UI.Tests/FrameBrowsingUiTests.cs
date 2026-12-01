@@ -761,7 +761,10 @@ public sealed class FrameBrowsingUiTests
         {
             Assert.False(model.OpenPathAsync(pending).IsCompleted);
             Drain(window);
-            KeyEventArgs escape = new(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), 0, Key.Escape);
+            KeyEventArgs escape = new(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), 0, Key.Escape)
+            {
+                RoutedEvent = Keyboard.PreviewKeyDownEvent
+            };
             Invoke(window, "OnPreviewKeyDown", window, escape);
             Drain(window);
             Assert.True(escape.Handled);
