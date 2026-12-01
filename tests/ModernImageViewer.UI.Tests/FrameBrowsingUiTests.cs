@@ -316,7 +316,8 @@ public sealed class FrameBrowsingUiTests
             Session animation = new(ImageSequenceKind.Animation);
             Session pages = new(ImageSequenceKind.Pages);
             Session closing = new(ImageSequenceKind.Animation);
-            using ImageOpenCoordinator coordinator = new(new Picker(), new Decoder(null, animation, pages, null, closing));
+            Decoder decoder = new(null, null, null, animation, pages, null, closing);
+            using ImageOpenCoordinator coordinator = new(new Picker(), decoder);
             ImageBrowseSession browse = new();
             using MainWindowViewModel model = new(localization, coordinator, browse, imageClipboard: new Clipboard());
             bool highContrast = true;
@@ -336,6 +337,7 @@ public sealed class FrameBrowsingUiTests
             VerifySlideshowStatus(window, model, themes, localization);
             VerifyBrowsingTabOrder(window, model, themes, localization);
             VerifyBrowsingAccessibility(window, model, localization);
+            VerifyBrowsingRecovery(window, model, localization, coordinator, browse, decoder);
             OpenSelection(coordinator, browse, "frames.gif");
             Drain(window);
             Assert.True(window.IsActive);
@@ -621,6 +623,46 @@ public sealed class FrameBrowsingUiTests
             Drain(window);
             viewport.Focus();
         }
+    }
+
+    private static void VerifyBrowsingRecovery(MainWindow window, MainWindowViewModel model, LocalizationService localization,
+        ImageOpenCoordinator coordinator, ImageBrowseSession browse, Decoder decoder)
+    {
+        string[] files = [Path.GetFullPath("static.png"), Path.GetFullPath("corrupt.png"), Path.GetFullPath("tail.png")];
+        Assert.True(coordinator.OpenCandidatesAsync(files, browse, selection: true).GetAwaiter().GetResult());
+        PixelBuffer image = model.CurrentImage!;
+        ImageViewport viewport = (ImageViewport)window.FindName("Viewport");
+        Button retry = (Button)window.FindName("RetryBrowsingButton");
+        Button skip = (Button)window.FindName("SkipFailedImageButton");
+        decoder.CorruptPath = files[1];
+        Assert.False(model.OpenPathAsync(files[1]).GetAwaiter().GetResult());
+        Drain(window);
+        Assert.Same(image, model.CurrentImage);
+        Assert.Equal(localization.GetString("Browsing_Retry"), AutomationProperties.GetName(retry));
+        Assert.Equal(localization.GetString("Browsing_SkipFailedImage"), AutomationProperties.GetName(skip));
+        Assert.True(retry.IsVisible && skip.IsVisible);
+        Assert.True(retry.Focus());
+        Assert.Same(skip, MoveTabFocus(FocusNavigationDirection.Next));
+        string? output = Environment.GetEnvironmentVariable("MIV_UI_SCREENSHOT_DIRECTORY");
+        if (!string.IsNullOrWhiteSpace(output))
+        {
+            Directory.CreateDirectory(output);
+            typeof(MainWindowViewModelTests).GetMethod("SaveScreenshot", BindingFlags.Static | BindingFlags.NonPublic)!
+                .Invoke(null, [window, Path.Combine(output, "browsing-recovery-720x480.png")]);
+        }
+
+        retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Drain(window);
+        Assert.Equal(ImageOpenError.CorruptFile, model.Presentation.Error);
+        Assert.Same(image, model.CurrentImage);
+        Assert.True(viewport.IsKeyboardFocused);
+        Assert.True(skip.Focus());
+        skip.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Drain(window);
+        Assert.Equal(files[2], model.CurrentFilePath);
+        Assert.False(retry.IsVisible);
+        Assert.False(skip.IsVisible);
+        Assert.True(viewport.IsKeyboardFocused);
     }
 
     private static void PressFocusShortcut(MainWindow window)
@@ -924,8 +966,13 @@ public sealed class FrameBrowsingUiTests
         private readonly Queue<IImageFrameSession?> _sessions = new(sessions);
         public int StaticCalls { get; private set; }
         public bool LimitSessionOpen { get; set; }
+        public string? CorruptPath { get; set; }
         public Task<IImageFrameSession?> TryOpenFrameSessionAsync(string path, CancellationToken cancellationToken)
         {
+            if (path == CorruptPath)
+            {
+                return Task.FromException<IImageFrameSession?>(new ImageDecodeException(ImageOpenError.CorruptFile));
+            }
             if (LimitSessionOpen)
             {
                 LimitSessionOpen = false;

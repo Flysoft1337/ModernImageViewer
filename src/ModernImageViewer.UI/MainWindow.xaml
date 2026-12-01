@@ -178,7 +178,7 @@
           </Grid>
           <TextBlock Text="{Binding WelcomeTitle}" FontSize="30" FontWeight="SemiBold" HorizontalAlignment="Center" />
           <TextBlock Text="{Binding WelcomeHint}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,12,0,28" HorizontalAlignment="Center" />
-          <Button Style="{StaticResource PrimaryButtonStyle}" Command="{Binding OpenCommand}" HorizontalAlignment="Center"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource IconStyle}" Data="{StaticResource Icon.Open}" /><TextBlock Text="{Binding OpenLabel}" Margin="10,0,16,0" VerticalAlignment="Center" /><TextBlock Text="Ctrl + O" FontSize="12" VerticalAlignment="Center" /></StackPanel></Button>
+          <Button x:Name="WelcomeOpenButton" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding OpenCommand}" HorizontalAlignment="Center"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource IconStyle}" Data="{StaticResource Icon.Open}" /><TextBlock Text="{Binding OpenLabel}" Margin="10,0,16,0" VerticalAlignment="Center" /><TextBlock Text="Ctrl + O" FontSize="12" VerticalAlignment="Center" /></StackPanel></Button>
           <Button Style="{StaticResource ToolbarButtonStyle}" Click="OnOpenFolderClick" HorizontalAlignment="Center" Margin="0,12,0,0" Content="{Binding OpenFolderLabel}" ToolTip="Ctrl+Shift+O" />
           <TextBlock Text="{Binding SupportedFormatsOverview}" TextWrapping="WrapWithOverflow" TextAlignment="Center" MaxWidth="360" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,18,0,0" FontSize="11" HorizontalAlignment="Center" />
         </StackPanel>
@@ -200,7 +200,36 @@
           </StackPanel>
         </Border>
         <Border x:Name="LoadingOverlay" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="20" Padding="16,10" CornerRadius="10" Background="{DynamicResource SurfaceBrush}" ><Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding IsLoading}" Value="True" /><Condition Binding="{Binding IsChromeVisible, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" /></MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible" /></MultiDataTrigger></Style.Triggers></Style></Border.Style><StackPanel Orientation="Horizontal"><ProgressBar Width="56" Height="3" IsIndeterminate="True" VerticalAlignment="Center" /><TextBlock Text="{Binding StatusText}" Margin="12,0,0,0" Foreground="{DynamicResource PrimaryTextBrush}" /></StackPanel></Border>
-        <Border x:Name="MessageOverlay" HorizontalAlignment="Left" VerticalAlignment="Top" Padding="14,9" CornerRadius="10" Background="{DynamicResource SurfaceBrush}" ><Border.Style><Style TargetType="Border"><Setter Property="Margin" Value="20" /><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding ShowPreviewStatus}" Value="True"><Setter Property="Margin" Value="20,90,20,20" /></DataTrigger><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding HasStatusMessage}" Value="True" /><Condition Binding="{Binding IsChromeVisible, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" /></MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible" /></MultiDataTrigger></Style.Triggers></Style></Border.Style><TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" MaxWidth="300" Foreground="{DynamicResource PrimaryTextBrush}" /></Border>
+        <Border x:Name="MessageOverlay" HorizontalAlignment="Left" VerticalAlignment="Top" Padding="12,8" CornerRadius="10"
+                Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+          <Border.Style>
+            <Style TargetType="Border">
+              <Setter Property="Margin" Value="16" />
+              <Setter Property="Visibility" Value="Collapsed" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding ShowPreviewStatus}" Value="True"><Setter Property="Margin" Value="16,90,16,16" /></DataTrigger>
+                <MultiDataTrigger>
+                  <MultiDataTrigger.Conditions>
+                    <Condition Binding="{Binding HasStatusMessage}" Value="True" />
+                    <Condition Binding="{Binding IsChromeVisible, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" />
+                  </MultiDataTrigger.Conditions>
+                  <Setter Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Border.Style>
+          <StackPanel>
+            <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" MaxWidth="300" Foreground="{DynamicResource PrimaryTextBrush}" />
+            <StackPanel Orientation="Horizontal" Margin="0,6,0,0"
+                        Visibility="{Binding CanRetryBrowsing, Converter={StaticResource BooleanToVisibilityConverter}}">
+              <Button x:Name="RetryBrowsingButton" Style="{StaticResource ToolbarButtonStyle}" Content="{Binding RetryBrowsingLabel}"
+                      Click="OnRetryBrowsingClick" AutomationProperties.Name="{Binding RetryBrowsingLabel}" />
+              <Button x:Name="SkipFailedImageButton" Style="{StaticResource ToolbarButtonStyle}" Content="{Binding SkipFailedImageLabel}" Margin="6,0,0,0"
+                      Click="OnSkipFailedImageClick" AutomationProperties.Name="{Binding SkipFailedImageLabel}"
+                      Visibility="{Binding CanSkipFailedImage, Converter={StaticResource BooleanToVisibilityConverter}}" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
         <Border x:Name="Toolbar" HorizontalAlignment="Center" VerticalAlignment="Bottom" Padding="8,5" CornerRadius="14" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
           <Border.Style><Style TargetType="Border"><Setter Property="Margin" Value="12,0,12,20" /><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers>
             <MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding HasImage}" Value="True" /><Condition Binding="{Binding IsChromeVisible, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" /></MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible" /></MultiDataTrigger>

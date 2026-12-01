@@ -37,7 +37,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
     private bool _showFilmstrip = true;
     private long? _fileLength;
     private DateTime? _modified;
-    private string? _messageKey;
+    private (string? Key, Func<Task>? Retry) _statusMessage;
     private PixelRect? _visibleRegion;
     private PixelBuffer? _informationImage;
     private Guid? _informationSourceIdentity;
@@ -82,7 +82,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
 
     public string StatusText => IsChangingFile ? Text("File_OperationWorking")
         : IsSorting ? Text("Sort_Working") : _isIndexingFolder || _browseSession.IsIndexing ? Text("Status_ScanningFolder")
-        : _messageKey is not null ? Text(_messageKey) : _coordinator.State.Status switch
+        : _statusMessage.Key is { } key ? Text(key) : _coordinator.State.Status switch
         {
             ImageOpenStatus.Loading => Text("Status_Loading"),
             ImageOpenStatus.Error => Text($"Error_{_coordinator.State.Error}"),
@@ -90,7 +90,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         };
 
     internal string BrowsingStatusAnnouncement => IsLoading ? string.Empty
-        : _messageKey is not null ? Text(_messageKey)
+        : _statusMessage.Key is { } key ? Text(key)
         : Presentation.Status == ImageOpenStatus.Error ? Text($"Error_{Presentation.Error}") : string.Empty;
 
     internal string ImageAnnouncement => string.Format(_localization.CurrentCulture,
@@ -385,6 +385,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         CancellationTokenSource cancellation = new();
         _folderCancellation = cancellation;
         OnPropertyChanged(nameof(CanChangeFile));
+        NotifyRecoveryActions();
         CancellationToken token = cancellation.Token;
         try
         {
@@ -433,7 +434,11 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
             if (ReferenceEquals(_folderCancellation, cancellation))
             {
                 _folderCancellation = null;
-                if (!_disposed) { OnPropertyChanged(nameof(CanChangeFile)); }
+                if (!_disposed)
+                {
+                    OnPropertyChanged(nameof(CanChangeFile));
+                    NotifyRecoveryActions();
+                }
             }
             cancellation.Dispose();
         }
@@ -470,7 +475,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         {
             if (!_disposed && version == _inputVersion && !token.IsCancellationRequested)
             {
-                ShowMessage(exception is IOException ? "Error_FolderReadFailed" : "Error_FolderAccessDenied");
+                ShowFolderReadFailure(exception, () => OpenFolderAsync(directory));
             }
             return false;
         }
@@ -525,7 +530,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
             if (!_disposed && version == _inputVersion && !cancellation.IsCancellationRequested)
             {
                 _isSlideshowPlaying = false;
-                ShowMessage(exception is IOException ? "Error_FolderReadFailed" : "Error_FolderAccessDenied");
+                ShowFolderReadFailure(exception, RefreshFolderAsync);
             }
         }
         finally
@@ -583,16 +588,19 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         }
     }
 
-    public void ShowMessage(string? resourceKey)
+    public void ShowMessage(string? resourceKey) => SetStatusMessage(resourceKey);
+
+    private void SetStatusMessage(string? resourceKey, Func<Task>? retry = null)
     {
-        _messageKey = resourceKey;
+        _statusMessage = (resourceKey, retry);
         OnPropertyChanged(nameof(StatusText));
         OnPropertyChanged(nameof(HasStatusMessage));
+        NotifyRecoveryActions();
     }
 
     internal void ClearMessage(string resourceKey)
     {
-        if (_messageKey == resourceKey) { ShowMessage(null); }
+        if (_statusMessage.Key == resourceKey) { ShowMessage(null); }
     }
 
     private async Task PickInputAsync()
@@ -607,6 +615,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         using CancellationTokenSource cancellation = new();
         _folderCancellation = cancellation;
         OnPropertyChanged(nameof(CanChangeFile));
+        NotifyRecoveryActions();
         try
         {
             await _coordinator.PickAndOpenAsync(_browseSession, cancellation.Token);
@@ -617,7 +626,11 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
             if (ReferenceEquals(_folderCancellation, cancellation))
             {
                 _folderCancellation = null;
-                if (!_disposed) { OnPropertyChanged(nameof(CanChangeFile)); }
+                if (!_disposed)
+                {
+                    OnPropertyChanged(nameof(CanChangeFile));
+                    NotifyRecoveryActions();
+                }
             }
         }
     }
@@ -657,7 +670,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         {
             // Pixel/detail changes within one source do not invalidate directory, language
             // or theme bindings. New sources and indexing still take the complete update.
-            if (imageState.Sequence is null) { _messageKey = null; }
+            if (imageState.Sequence is null) { _statusMessage = default; }
             OnPropertyChanged(nameof(Presentation));
             OnPropertyChanged(nameof(CurrentImage));
             OnPropertyChanged(nameof(DimensionsText));
@@ -671,6 +684,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
                 OnPropertyChanged(nameof(StatusText));
                 OnPropertyChanged(nameof(HasStatusMessage));
                 OnPropertyChanged(nameof(IsLoading));
+                NotifyRecoveryActions();
             }
             CopyPreviewCommand.RaiseCanExecuteChanged();
             CopyOriginalCommand.RaiseCanExecuteChanged();
@@ -708,7 +722,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
 
         if (e.PropertyName == nameof(ImageOpenCoordinator.State))
         {
-            _messageKey = null;
+            _statusMessage = default;
         }
 
         NotifyAll();

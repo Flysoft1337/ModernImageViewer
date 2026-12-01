@@ -15,6 +15,8 @@
   <data name="Command_ActualSize" xml:space="preserve"><value>100%</value></data>
   <data name="Status_Empty" xml:space="preserve"><value>打开图片以开始</value></data>
   <data name="Status_Loading" xml:space="preserve"><value>正在加载图片…</value></data>
+  <data name="Browsing_Retry" xml:space="preserve"><value>重试</value></data>
+  <data name="Browsing_SkipFailedImage" xml:space="preserve"><value>跳过这张</value></data>
   <data name="Error_FileNotFound" xml:space="preserve"><value>找不到该文件。</value></data>
   <data name="Error_AccessDenied" xml:space="preserve"><value>没有权限访问该文件。</value></data>
   <data name="Error_UnsupportedFormat" xml:space="preserve"><value>不支持这种图片格式或其中的特性。</value></data>

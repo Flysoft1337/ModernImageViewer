@@ -114,6 +114,25 @@ public partial class MainWindow : Window
     private async void OnRefineClick(object sender, RoutedEventArgs e) => await _viewModel.RefineImageAsync();
     private void OnCancelRefinementClick(object sender, RoutedEventArgs e) => _viewModel.CancelRefinement();
 
+    private async void OnRetryBrowsingClick(object sender, RoutedEventArgs e)
+    {
+        ReturnFocusFromMessage();
+        await _viewModel.RetryBrowsingAsync();
+    }
+
+    private async void OnSkipFailedImageClick(object sender, RoutedEventArgs e)
+    {
+        ReturnFocusFromMessage();
+        await _viewModel.SkipFailedImageAsync();
+    }
+
+    private void ReturnFocusFromMessage()
+    {
+        if (!MessageOverlay.IsKeyboardFocusWithin) { return; }
+        if (_viewModel.HasImage) { Viewport.Focus(); }
+        else { WelcomeOpenButton.Focus(); }
+    }
+
     private void OnFitClick(object sender, RoutedEventArgs e) => Viewport.Fit();
     private void OnActualSizeClick(object sender, RoutedEventArgs e) => Viewport.ActualSize();
     private void OnZoomInClick(object sender, RoutedEventArgs e) => Viewport.ZoomIn();
@@ -203,6 +222,11 @@ public partial class MainWindow : Window
         if (e.PropertyName is null or "" or nameof(MainWindowViewModel.StatusText))
         {
             AnnounceBrowsingChange();
+        }
+        if ((e.PropertyName is null or "" or nameof(MainWindowViewModel.CanRetryBrowsing))
+            && _viewModel.CanRetryBrowsing && !IsChromeVisible)
+        {
+            RevealImmersiveControls();
         }
         if (e.PropertyName == nameof(MainWindowViewModel.IsFullScreen))
         {

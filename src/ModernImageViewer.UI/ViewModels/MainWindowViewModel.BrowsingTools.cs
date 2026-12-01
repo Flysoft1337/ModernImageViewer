@@ -53,7 +53,7 @@ public sealed partial class MainWindowViewModel
             {
                 _coordinator.RefreshNeighborPrefetch();
                 UpdateBrowseItems();
-                _messageKey = null;
+                _statusMessage = default;
                 SaveBrowsingPreferences();
             }
             return changed;

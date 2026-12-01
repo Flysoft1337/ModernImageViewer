@@ -75,11 +75,14 @@ public sealed class BrowsingRequestTests
         Assert.False(model.IsSlideshowPlaying);
         Assert.Equal(accessDenied ? "Error_FolderAccessDenied" : "Error_FolderReadFailed", model.StatusText);
         failure = null;
-        Task retry = model.RefreshFolderAsync();
+        Assert.True(model.CanRetryBrowsing);
+        Assert.False(model.CanSkipFailedImage);
+        Task retry = model.RetryBrowsingAsync();
         await WaitUntil(() => decoder.Pending.Count == 1);
         decoder.Pending[0].Completion.SetResult(Pixels());
         await retry;
         Assert.False(model.HasStatusMessage);
+        Assert.False(model.CanRetryBrowsing);
         Assert.Equal(files.Paths, session.Items);
         Assert.True(model.NextCommand.CanExecute(null));
         Assert.Throws<ObjectDisposedException>(() => image.Pixels);
@@ -178,10 +181,13 @@ public sealed class BrowsingRequestTests
         Directory.CreateDirectory(missing);
         string path = Path.Combine(missing, "one.png");
         File.WriteAllBytes(path, []);
-        Task<bool> retry = model.OpenFolderAsync(missing);
+        Assert.True(model.CanRetryBrowsing);
+        Assert.False(model.CanSkipFailedImage);
+        Task retry = model.RetryBrowsingAsync();
         await WaitUntil(() => decoder.Pending.Count == 1);
         decoder.Pending[0].Completion.SetResult(Pixels());
-        Assert.True(await retry);
+        await retry;
+        await coordinator.WaitForIndexingAsync(TestContext.Current.CancellationToken);
         Assert.Equal(path, model.CurrentFilePath);
         Assert.Equal(1, session.Count);
         Assert.False(model.HasStatusMessage);
@@ -308,12 +314,61 @@ public sealed class BrowsingRequestTests
         Assert.Equal(2, session.CurrentIndex);
         Assert.Equal(deleted ? ImageOpenError.FileNotFound : ImageOpenError.CorruptFile, model.Presentation.Error);
         Assert.True(command.CanExecute(null));
+        Assert.True(model.CanRetryBrowsing);
+        Assert.True(model.CanSkipFailedImage);
         Task continued = command.ExecuteAsync();
         try { Assert.Equal(files.Paths[2 + 2 * direction], decoder.Pending[1].Path); }
         finally { decoder.Pending[1].Completion.TrySetResult(Pixels()); await continued; }
         Assert.Equal(files.Paths[2 + 2 * direction], model.CurrentFilePath);
         Assert.Equal(ImageOpenStatus.Loaded, model.Presentation.Status);
         Assert.Throws<ObjectDisposedException>(() => current.Pixels);
+    }
+
+    [Fact]
+    public async Task RecoveryActionsRetryOriginalSelectionAndSkipInTheFailedDirection()
+    {
+        using Files files = new();
+        DelayedDecoder decoder = new();
+        using ImageOpenCoordinator coordinator = new(new NullPicker(), decoder);
+        using MainWindowViewModel model = new(new Localization(), coordinator, new ImageBrowseSession());
+        Assert.True(await model.OpenPathAsync(files.Paths[2]));
+        await coordinator.WaitForIndexingAsync(TestContext.Current.CancellationToken);
+        PixelBuffer current = model.CurrentImage!;
+
+        Task previous = model.PreviousCommand.ExecuteAsync();
+        decoder.Pending[0].Completion.SetException(new ImageDecodeException(ImageOpenError.CorruptFile));
+        await previous;
+        Task retry = model.RetryBrowsingAsync();
+        Assert.Equal(files.Paths[1], decoder.Pending[1].Path);
+        Assert.False(model.CanRetryBrowsing);
+        decoder.Pending[1].Completion.SetException(new ImageDecodeException(ImageOpenError.CorruptFile));
+        await retry;
+        Assert.Same(current, model.CurrentImage);
+        Assert.True(model.CanSkipFailedImage);
+
+        Task<bool> skip = model.SkipFailedImageAsync();
+        Assert.Equal(files.Paths[0], decoder.Pending[2].Path);
+        decoder.Pending[2].Completion.SetResult(Pixels());
+        Assert.True(await skip);
+        Assert.False(model.CanRetryBrowsing);
+
+        string[] selection = [files.Paths[4], files.Paths[2]];
+        Task<bool> input = model.OpenInputsAsync(selection);
+        await WaitUntil(() => decoder.Pending.Count == 4);
+        decoder.Pending[3].Completion.SetException(new ImageDecodeException(ImageOpenError.CorruptFile));
+        await WaitUntil(() => decoder.Pending.Count == 5);
+        decoder.Pending[4].Completion.SetException(new ImageDecodeException(ImageOpenError.CorruptFile));
+        Assert.False(await input);
+        Assert.True(model.CanRetryBrowsing);
+        Assert.False(model.CanSkipFailedImage);
+
+        retry = model.RetryBrowsingAsync();
+        Assert.Equal(selection[0], decoder.Pending[5].Path);
+        decoder.Pending[5].Completion.SetResult(Pixels());
+        await retry;
+        Assert.Equal(selection[0], model.CurrentFilePath);
+        Assert.Equal(selection, model.BrowseItems.Select(item => item.FilePath));
+        Assert.False(model.HasStatusMessage);
     }
 
     [Theory]
