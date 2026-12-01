@@ -141,7 +141,7 @@ public partial class MainWindow
             || IconSizeButton.ContextMenu?.IsOpen == true
             || Toolbar.IsMouseOver || InformationPanel.IsMouseOver || Filmstrip.IsMouseOver
             || PreviewStatusOverlay.IsMouseOver || StatusBar.IsMouseOver
-            || LoadingOverlay.IsMouseOver || MessageOverlay.IsMouseOver
+            || LoadingOverlay.IsMouseOver || MessageOverlay.IsMouseOver || DropFeedback.IsVisible
             || Toolbar.IsKeyboardFocusWithin || InformationPanel.IsKeyboardFocusWithin
             || Filmstrip.IsKeyboardFocusWithin || PreviewStatusOverlay.IsKeyboardFocusWithin || MessageOverlay.IsKeyboardFocusWithin
             || LoadingOverlay.IsKeyboardFocusWithin || StatusBar.IsKeyboardFocusWithin)

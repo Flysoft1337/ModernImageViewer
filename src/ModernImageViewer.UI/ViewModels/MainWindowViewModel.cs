@@ -851,7 +851,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         CopyOriginalCommand.RaiseCanExecuteChanged();
     }
 
-    private string Text(string key) => _localization.GetString(key);
+    internal string Text(string key) => _localization.GetString(key);
 
     private SupportedLanguage FindCurrentLanguage() => _localization.SupportedLanguages.Single(
         language => language.CultureName == _localization.CurrentCulture.Name);

@@ -370,7 +370,7 @@ public sealed class FrameBrowsingUiTests
             Session animation = new(ImageSequenceKind.Animation);
             Session pages = new(ImageSequenceKind.Pages);
             Session closing = new(ImageSequenceKind.Animation);
-            Decoder decoder = new(null, null, null, animation, pages, null, closing);
+            Decoder decoder = new(null, null, null, null, animation, pages, null, closing);
             using ImageOpenCoordinator coordinator = new(new Picker(), decoder);
             ImageBrowseSession browse = new();
             using MainWindowViewModel model = new(localization, coordinator, browse, imageClipboard: new Clipboard());
@@ -393,6 +393,7 @@ public sealed class FrameBrowsingUiTests
             VerifyBrowsingAccessibility(window, model, localization);
             VerifyBrowsingRecovery(window, model, localization, coordinator, browse, decoder);
             VerifyImageLoadingCancellation(window, model, localization, decoder);
+            VerifyDropFeedback(window, model, localization);
             OpenSelection(coordinator, browse, "frames.gif");
             Drain(window);
             Assert.True(window.IsActive);
@@ -789,6 +790,101 @@ public sealed class FrameBrowsingUiTests
         Invoke(window, "OnPreviewKeyDown", window, args);
         Drain(window);
         Assert.True(args.Handled);
+    }
+
+    private static void VerifyDropFeedback(MainWindow window, MainWindowViewModel model, LocalizationService localization)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"ModernImageViewer-drop-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string first = Path.Combine(directory, "01.png");
+        string second = Path.Combine(directory, "02.png");
+        File.WriteAllBytes(first, []);
+        File.WriteAllBytes(second, []);
+        FrameworkElement canvas = (FrameworkElement)window.FindName("CanvasLayout");
+        Border feedback = (Border)window.FindName("DropFeedback");
+        TextBlock hint = (TextBlock)window.FindName("DropFeedbackText");
+        SynchronizationContext? previousContext = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(window.Dispatcher));
+        try
+        {
+            string oldPath = model.CurrentFilePath;
+            DataObject folder = new(DataFormats.FileDrop, new[] { directory });
+            Assert.Equal(DragDropEffects.Copy, RaiseDrag(canvas, DragDrop.PreviewDragEnterEvent, folder));
+            Assert.Equal(localization.GetString("Drop_Folder"), hint.Text);
+            Assert.True(feedback.IsVisible);
+            Assert.False(feedback.IsHitTestVisible);
+            Assert.Equal(oldPath, model.CurrentFilePath);
+            RaiseDrag(canvas, DragDrop.PreviewDragLeaveEvent, folder);
+            Assert.False(feedback.IsVisible);
+
+            DataObject rejected = new(DataFormats.FileDrop, new[] { Path.Combine(directory, "notes.txt") });
+            Assert.Equal(DragDropEffects.None, RaiseDrag(canvas, DragDrop.PreviewDragOverEvent, rejected));
+            Assert.Equal(localization.GetString("Drop_Unsupported"), hint.Text);
+            Assert.Equal(DragDropEffects.None, RaiseDrag(canvas, DragDrop.PreviewDropEvent, rejected));
+            Assert.Equal(oldPath, model.CurrentFilePath);
+            Assert.False(feedback.IsVisible);
+
+            DataObject tooMany = new(DataFormats.FileDrop, Enumerable.Repeat(first, OpenRequest.MaximumPaths + 1).ToArray());
+            Assert.Equal(DragDropEffects.None, RaiseDrag(canvas, DragDrop.PreviewDragEnterEvent, tooMany));
+            Assert.Equal(localization.GetString("Drop_TooMany"), hint.Text);
+            Assert.Equal(DragDropEffects.None, RaiseDrag(canvas, DragDrop.PreviewDragOverEvent, new DataObject(DataFormats.Text, "text")));
+            Assert.False(feedback.IsVisible);
+
+            DataObject images = new(DataFormats.FileDrop, new[] { directory, second, first });
+            Assert.Equal(DragDropEffects.None, RaiseDrag(canvas, DragDrop.PreviewDragOverEvent, images, DragDropEffects.Move));
+            Assert.Equal(localization.GetString("Drop_CopyUnavailable"), hint.Text);
+            Assert.Equal(DragDropEffects.Copy, RaiseDrag(canvas, DragDrop.PreviewDragOverEvent, images));
+            Assert.Equal(localization.GetString("Drop_Images"), hint.Text);
+            Drain(window);
+            string? output = Environment.GetEnvironmentVariable("MIV_UI_SCREENSHOT_DIRECTORY");
+            if (!string.IsNullOrWhiteSpace(output))
+            {
+                Directory.CreateDirectory(output);
+                typeof(MainWindowViewModelTests).GetMethod("SaveScreenshot", BindingFlags.Static | BindingFlags.NonPublic)!
+                    .Invoke(null, [window, Path.Combine(output, "drop-feedback-720x480.png")]);
+            }
+            RaiseDrag(canvas, DragDrop.PreviewDragLeaveEvent, images);
+
+            Invoke(window, "ToggleFullScreen");
+            Invoke(window, "SetChromeVisible", false);
+            RaiseDrag(canvas, DragDrop.PreviewDragEnterEvent, images);
+            Assert.True(window.IsChromeVisible);
+            Assert.True(feedback.IsVisible);
+            Assert.Equal(DragDropEffects.Copy, RaiseDrag(canvas, DragDrop.PreviewDropEvent, images));
+            Assert.False(feedback.IsVisible);
+
+            DispatcherFrame frame = new();
+            long deadline = Environment.TickCount64 + 5000;
+            DispatcherTimer timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(10) };
+            timer.Tick += (_, _) => frame.Continue = model.CurrentFilePath != second && Environment.TickCount64 < deadline;
+            timer.Start();
+            try { Dispatcher.PushFrame(frame); }
+            finally { timer.Stop(); }
+            Assert.Equal(second, model.CurrentFilePath);
+            Assert.Equal(new[] { second, first }, model.BrowseItems.Select(item => item.FilePath));
+            Assert.True(model.IsFullScreen);
+            Assert.True(File.Exists(first));
+            Assert.True(File.Exists(second));
+        }
+        finally
+        {
+            if (model.IsFullScreen) { Invoke(window, "ToggleFullScreen"); }
+            Drain(window);
+            SynchronizationContext.SetSynchronizationContext(previousContext);
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static DragDropEffects RaiseDrag(FrameworkElement target, RoutedEvent routedEvent, IDataObject data,
+        DragDropEffects allowedEffects = DragDropEffects.Copy | DragDropEffects.Move)
+    {
+        // WPF constructs these arguments internally for OLE drags.
+        ConstructorInfo constructor = typeof(DragEventArgs).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic, null,
+            [typeof(IDataObject), typeof(DragDropKeyStates), typeof(DragDropEffects), typeof(DependencyObject), typeof(Point)], null)!;
+        DragEventArgs args = (DragEventArgs)constructor.Invoke([data, DragDropKeyStates.LeftMouseButton, allowedEffects, target, new Point(32, 32)]);
+        args.RoutedEvent = routedEvent;
+        target.RaiseEvent(args);
+        return args.Effects;
     }
 
     private static void VerifySlideshowStatus(MainWindow window, MainWindowViewModel model, ThemeService themes,

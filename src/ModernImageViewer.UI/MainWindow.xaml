@@ -8,7 +8,8 @@
         WindowStyle="None" Background="{DynamicResource WindowBackgroundBrush}"
         Foreground="{DynamicResource PrimaryTextBrush}" FontFamily="Segoe UI Variable, Segoe UI"
         UseLayoutRounding="True" SnapsToDevicePixels="True"
-        AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop" PreviewKeyDown="OnPreviewKeyDown"
+        AllowDrop="True" PreviewDragEnter="OnDragOver" PreviewDragOver="OnDragOver"
+        PreviewDragLeave="OnDragLeave" PreviewDrop="OnDrop" PreviewKeyDown="OnPreviewKeyDown"
         WindowStartupLocation="CenterScreen">
   <Window.Resources>
     <Style x:Key="BrowsingFocusVisualStyle">
@@ -351,6 +352,18 @@
           </StackPanel>
         </ScrollViewer>
       </Border>
+        <Border x:Name="DropFeedback" Visibility="Collapsed" IsHitTestVisible="False" Margin="10"
+                CornerRadius="12" BorderThickness="2">
+          <Border HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="360" Margin="12" Padding="18,14"
+                  CornerRadius="12" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}" Background="{DynamicResource SurfaceBrush}">
+            <StackPanel Orientation="Horizontal">
+              <Path x:Name="DropFeedbackIcon" Style="{StaticResource IconStyle}" VerticalAlignment="Center" Margin="0,0,12,0"
+                    Stroke="{DynamicResource PrimaryTextBrush}" />
+              <TextBlock x:Name="DropFeedbackText" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"
+                         TextWrapping="Wrap" MaxWidth="270" Foreground="{DynamicResource PrimaryTextBrush}" />
+            </StackPanel>
+          </Border>
+        </Border>
     </Grid>
     <Border x:Name="Filmstrip" Background="{DynamicResource WindowBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="22,12,22,10">
       <Border.Style><Style TargetType="Border"><Setter Property="Grid.Row" Value="2" /><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers>

@@ -111,6 +111,11 @@
   <data name="Input_NoSupportedFiles" xml:space="preserve"><value>无法从所选项目中打开支持的图片。</value></data>
   <data name="Input_PartiallySkipped" xml:space="preserve"><value>已跳过部分无法打开的项目。</value></data>
   <data name="Input_TooManyFiles" xml:space="preserve"><value>每次最多选择 128 张图片。</value></data>
+  <data name="Drop_Images" xml:space="preserve"><value>松开以打开图片</value></data>
+  <data name="Drop_Folder" xml:space="preserve"><value>松开以打开文件夹</value></data>
+  <data name="Drop_Unsupported" xml:space="preserve"><value>请拖入支持的图片或一个文件夹</value></data>
+  <data name="Drop_TooMany" xml:space="preserve"><value>每次最多拖入 128 项</value></data>
+  <data name="Drop_CopyUnavailable" xml:space="preserve"><value>此来源不允许通过拖放打开文件</value></data>
   <data name="Settings_Title" xml:space="preserve"><value>设置</value></data>
   <data name="Activation_Failed" xml:space="preserve"><value>正在运行的应用无法接收此次请求。请重试；若窗口无响应，请关闭后重新打开。</value></data>
   <data name="Activation_StartFailed" xml:space="preserve"><value>应用无法启动。请关闭无响应的窗口后重试。</value></data>

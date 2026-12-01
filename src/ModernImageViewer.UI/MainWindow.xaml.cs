@@ -11,7 +11,6 @@ using System.Windows.Threading;
 
 using Microsoft.Win32;
 
-using ModernImageViewer.Application.Browsing;
 using ModernImageViewer.Application.Editing;
 using ModernImageViewer.Application.Images;
 using ModernImageViewer.Application.Integration;
@@ -361,31 +360,6 @@ public partial class MainWindow : Window
         Top = origin.Y;
         Width = corner.X - origin.X;
         Height = corner.Y - origin.Y;
-    }
-
-    private void OnDragOver(object sender, DragEventArgs e)
-    {
-        e.Effects = GetSupportedDroppedPath(e.Data) is null ? DragDropEffects.None : DragDropEffects.Copy;
-        e.Handled = true;
-    }
-
-    private async void OnDrop(object sender, DragEventArgs e)
-    {
-        if (e.Data.GetData(DataFormats.FileDrop) is string[] paths && GetSupportedDroppedPath(e.Data) is not null)
-        {
-            await _viewModel.OpenInputsAsync(paths);
-        }
-        e.Handled = true;
-    }
-
-    private static string? GetSupportedDroppedPath(IDataObject data)
-    {
-        if (!data.GetDataPresent(DataFormats.FileDrop) || data.GetData(DataFormats.FileDrop) is not string[] paths)
-        {
-            return null;
-        }
-
-        return paths.FirstOrDefault(path => Directory.Exists(path) || ImageBrowseSession.IsSupported(path));
     }
 
     private async void OnPreviewKeyDown(object sender, KeyEventArgs e)
