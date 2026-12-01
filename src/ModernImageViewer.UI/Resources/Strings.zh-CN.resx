@@ -15,6 +15,8 @@
   <data name="Command_ActualSize" xml:space="preserve"><value>100%</value></data>
   <data name="Status_Empty" xml:space="preserve"><value>打开图片以开始</value></data>
   <data name="Status_Loading" xml:space="preserve"><value>正在加载图片…</value></data>
+  <data name="Status_LoadingCancelled" xml:space="preserve"><value>已取消加载图片。</value></data>
+  <data name="Browsing_CancelLoading" xml:space="preserve"><value>取消图片加载</value></data>
   <data name="Browsing_Retry" xml:space="preserve"><value>重试</value></data>
   <data name="Browsing_SkipFailedImage" xml:space="preserve"><value>跳过这张</value></data>
   <data name="Error_FileNotFound" xml:space="preserve"><value>找不到该文件。</value></data>
@@ -147,7 +149,7 @@
   <data name="Shortcut_Action_CycleBrowsingFocus" xml:space="preserve"><value>在浏览区域间切换焦点</value></data>
   <data name="Shortcut_Action_ToggleFilmstrip" xml:space="preserve"><value>显示或隐藏缩略图条</value></data>
   <data name="Shortcut_Action_ToggleFullScreen" xml:space="preserve"><value>进入或退出全屏</value></data>
-  <data name="Shortcut_Action_DismissOverlay" xml:space="preserve"><value>停止播放 / 退出全屏 / 隐藏信息</value></data>
+  <data name="Shortcut_Action_DismissOverlay" xml:space="preserve"><value>取消图片加载 / 停止播放 / 退出全屏 / 隐藏信息</value></data>
   <data name="Shortcut_Action_RevealInExplorer" xml:space="preserve"><value>在资源管理器中定位图片</value></data>
   <data name="Shortcut_Action_ShowShortcutHelp" xml:space="preserve"><value>快捷键帮助</value></data>
   <data name="Shortcut_Key_NumPad0" xml:space="preserve"><value>小键盘 0</value></data>

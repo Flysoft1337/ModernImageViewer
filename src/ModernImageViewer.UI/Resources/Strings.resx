@@ -15,6 +15,8 @@
   <data name="Command_ActualSize" xml:space="preserve"><value>100%</value></data>
   <data name="Status_Empty" xml:space="preserve"><value>Open an image to begin</value></data>
   <data name="Status_Loading" xml:space="preserve"><value>Loading image…</value></data>
+  <data name="Status_LoadingCancelled" xml:space="preserve"><value>Image loading cancelled.</value></data>
+  <data name="Browsing_CancelLoading" xml:space="preserve"><value>Cancel image loading</value></data>
   <data name="Browsing_Retry" xml:space="preserve"><value>Retry</value></data>
   <data name="Browsing_SkipFailedImage" xml:space="preserve"><value>Skip image</value></data>
   <data name="Error_FileNotFound" xml:space="preserve"><value>The file could not be found.</value></data>
@@ -147,7 +149,7 @@
   <data name="Shortcut_Action_CycleBrowsingFocus" xml:space="preserve"><value>Move focus between browsing areas</value></data>
   <data name="Shortcut_Action_ToggleFilmstrip" xml:space="preserve"><value>Show or hide thumbnail strip</value></data>
   <data name="Shortcut_Action_ToggleFullScreen" xml:space="preserve"><value>Enter or leave full screen</value></data>
-  <data name="Shortcut_Action_DismissOverlay" xml:space="preserve"><value>Stop playback / exit full screen / hide information</value></data>
+  <data name="Shortcut_Action_DismissOverlay" xml:space="preserve"><value>Cancel image loading / stop playback / exit full screen / hide information</value></data>
   <data name="Shortcut_Action_RevealInExplorer" xml:space="preserve"><value>Show image in File Explorer</value></data>
   <data name="Shortcut_Action_ShowShortcutHelp" xml:space="preserve"><value>Keyboard shortcut help</value></data>
   <data name="Shortcut_Key_NumPad0" xml:space="preserve"><value>Num 0</value></data>

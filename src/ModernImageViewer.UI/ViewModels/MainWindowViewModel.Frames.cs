@@ -169,7 +169,12 @@ public sealed partial class MainWindowViewModel
         {
             _framePlayback = new FramePlaybackController(info);
             _framePlayback.SetSuspended(!_framePresentationAvailable);
-            _framePlayback.Play();
+            if (_cancelledFrameSource == state.Source?.Identity && _cancelledFrameSource is not null)
+            {
+                _framePlayback.Seek(state.FrameIndex);
+                _cancelledFrameSource = null;
+            }
+            else { _framePlayback.Play(); }
         }
     }
 

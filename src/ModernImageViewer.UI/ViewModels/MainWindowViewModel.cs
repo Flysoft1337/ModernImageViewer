@@ -82,6 +82,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
 
     public string StatusText => IsChangingFile ? Text("File_OperationWorking")
         : IsSorting ? Text("Sort_Working") : _isIndexingFolder || _browseSession.IsIndexing ? Text("Status_ScanningFolder")
+        : _isPreparingImage ? Text("Status_Loading")
         : _statusMessage.Key is { } key ? Text(key) : _coordinator.State.Status switch
         {
             ImageOpenStatus.Loading => Text("Status_Loading"),
@@ -237,7 +238,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
 
     public ImageOpenState Presentation => _coordinator.State;
     public bool ShowPreviewStatus => HasImage && (Presentation.IsPreview || Presentation.RefinementError != ImageOpenError.None)
-        && Presentation.Status != ImageOpenStatus.Loading;
+        && !IsLoading;
     public bool IsRefining => Presentation.IsRefining || Presentation.IsRegionLoading;
     public bool CanRefine => !IsChangingFile && ShowPreviewStatus && Presentation.IsPreview && Presentation.Status == ImageOpenStatus.Loaded && !IsRefining
         && (Presentation.Sequence is null || _coordinator.HasFrameSession);
@@ -297,7 +298,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
 
     public PixelBuffer? CurrentImage => _coordinator.State.Image;
     public bool HasImage => CurrentImage is not null;
-    public bool IsLoading => IsChangingFile || _isIndexingFolder || _coordinator.State.Status == ImageOpenStatus.Loading;
+    public bool IsLoading => IsChangingFile || IsOpeningImage;
     public bool CanMovePrevious => !IsChangingFile && !IsSorting && !_browseSession.IsIndexing && NavigationIndex > 0;
     public bool CanMoveNext => !IsChangingFile && !IsSorting && !_browseSession.IsIndexing && NavigationIndex >= 0 && NavigationIndex < _browseSession.Count - 1;
 
@@ -384,8 +385,8 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         long version = _inputVersion;
         CancellationTokenSource cancellation = new();
         _folderCancellation = cancellation;
-        OnPropertyChanged(nameof(CanChangeFile));
-        NotifyRecoveryActions();
+        _isPreparingImage = true;
+        NotifyAll();
         CancellationToken token = cancellation.Token;
         try
         {
@@ -402,6 +403,8 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
             if (paths.Count == 1 && request.Paths.Count == 1
                 && (folder || await Task.Run(() => Directory.Exists(request.Paths[0]), token)))
             {
+                if (version != _inputVersion || token.IsCancellationRequested) { return false; }
+                _isPreparingImage = false;
                 return await OpenFolderCoreAsync(request.Paths[0], version, token);
             }
             // Mixed requests use only explicit image files; directories are never expanded recursively.
@@ -419,6 +422,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
                 ShowMessage("Input_NoSupportedFiles");
                 return false;
             }
+            _isPreparingImage = false;
             bool opened = await _coordinator.OpenCandidatesAsync(candidates, _browseSession,
                 selection: paths.Count > 1, resetSelection: true, cancellationToken: token);
             if (opened && version == _inputVersion
@@ -434,11 +438,8 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
             if (ReferenceEquals(_folderCancellation, cancellation))
             {
                 _folderCancellation = null;
-                if (!_disposed)
-                {
-                    OnPropertyChanged(nameof(CanChangeFile));
-                    NotifyRecoveryActions();
-                }
+                _isPreparingImage = false;
+                if (!_disposed) { NotifyAll(); }
             }
             cancellation.Dispose();
         }
@@ -512,12 +513,9 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         _coordinator.ClearPreviewCache();
         try
         {
-            Task refresh = _browseSession.RefreshAsync(cancellation.Token);
+            Task refresh = _coordinator.RefreshImageAsync(path, _browseSession, cancellation.Token);
             NotifyAll();
             await refresh;
-            if (_disposed || version != _inputVersion || cancellation.IsCancellationRequested) { return; }
-            // Refresh also reloads the visible file, invalidating old main pixels and region detail.
-            await _coordinator.OpenCandidatesAsync([path], _browseSession, cancellationToken: cancellation.Token);
             if (_disposed || version != _inputVersion || cancellation.IsCancellationRequested) { return; }
             await ReadFileInformationAsync();
             UpdateBrowseItems();
@@ -578,8 +576,9 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         _folderCancellation?.Cancel();
         _folderCancellation?.Dispose();
         _folderCancellation = null;
-        if (_isIndexingFolder)
+        if (_isPreparingImage || _isIndexingFolder)
         {
+            _isPreparingImage = false;
             _isIndexingFolder = false;
             if (!_disposed)
             {
@@ -618,7 +617,8 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         NotifyRecoveryActions();
         try
         {
-            await _coordinator.PickAndOpenAsync(_browseSession, cancellation.Token);
+            CancellationToken token = cancellation.Token;
+            await _coordinator.PickAndOpenAsync(_browseSession, token).WaitAsync(token);
         }
         catch (OperationCanceledException) { }
         finally
@@ -684,6 +684,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
                 OnPropertyChanged(nameof(StatusText));
                 OnPropertyChanged(nameof(HasStatusMessage));
                 OnPropertyChanged(nameof(IsLoading));
+                OnPropertyChanged(nameof(CanCancelImageLoading));
                 NotifyRecoveryActions();
             }
             CopyPreviewCommand.RaiseCanExecuteChanged();

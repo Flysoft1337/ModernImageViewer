@@ -228,6 +228,102 @@ public sealed class BrowsingRequestTests
     }
 
     [Fact]
+    public async Task CancellingNavigationKeepsCurrentImageAndRestartsFromItsPosition()
+    {
+        using Files files = new();
+        DelayedDecoder decoder = new();
+        ImageBrowseSession session = new();
+        using ImageOpenCoordinator coordinator = new(new NullPicker(), decoder);
+        using MainWindowViewModel model = new(new Localization(), coordinator, session);
+        Assert.True(await model.OpenPathAsync(files.Paths[2]));
+        await coordinator.WaitForIndexingAsync(TestContext.Current.CancellationToken);
+        PixelBuffer image = model.CurrentImage!;
+        IReadOnlyList<BrowseItem> thumbnails = model.BrowseItems;
+        model.IsSlideshowPlaying = true;
+        Task<bool> original = model.AdvanceSlideshowAsync();
+        Assert.True(model.CanCancelImageLoading);
+
+        await model.CancelImageLoadingAsync();
+
+        Assert.False(model.IsSlideshowPlaying);
+        Assert.False(model.CanCancelImageLoading);
+        Assert.Equal("Status_LoadingCancelled", model.StatusText);
+        Assert.Equal(2, session.CurrentIndex);
+        Assert.Same(image, model.CurrentImage);
+        Assert.Same(thumbnails, model.BrowseItems);
+        Assert.Equal(files.Paths[2], session.CurrentPath);
+        Assert.True(decoder.Pending[0].Token.IsCancellationRequested);
+        Task next = model.NextCommand.ExecuteAsync();
+        Assert.Equal(files.Paths[3], decoder.Pending[1].Path);
+        PixelBuffer winningImage = Pixels();
+        decoder.Pending[1].Completion.SetResult(winningImage);
+        await next;
+        PixelBuffer late = Pixels();
+        decoder.Pending[0].Completion.SetResult(late);
+        Assert.False(await original);
+        Assert.Throws<ObjectDisposedException>(() => late.Pixels);
+        Assert.Same(winningImage, model.CurrentImage);
+        Assert.Equal(3, session.CurrentIndex);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CancellingRefreshKeepsCommittedListAndPosition(bool duringScan)
+    {
+        using Files files = new();
+        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using ManualResetEventSlim release = new();
+        string[] rescanned = files.Paths[1..];
+        bool refreshStarted = false;
+        ImageBrowseSession session = new((_, _, token) =>
+        {
+            if (!refreshStarted) { return files.Paths; }
+            entered.TrySetResult();
+            if (duringScan) { release.Wait(TestContext.Current.CancellationToken); }
+            return rescanned;
+        });
+        DelayedDecoder decoder = new();
+        using ImageOpenCoordinator coordinator = new(new NullPicker(), decoder);
+        using MainWindowViewModel model = new(new Localization(), coordinator, session);
+        Assert.True(await model.OpenPathAsync(files.Paths[2]));
+        await coordinator.WaitForIndexingAsync(TestContext.Current.CancellationToken);
+        IReadOnlyList<string> before = session.Items;
+        PixelBuffer image = model.CurrentImage!;
+        refreshStarted = true;
+        Task refresh = model.RefreshFolderAsync();
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            if (!duringScan) { await WaitUntil(() => decoder.Pending.Count == 1); }
+            Assert.True(model.CanCancelImageLoading);
+            Assert.Same(before, session.Items);
+            await model.CancelImageLoadingAsync();
+            Assert.False(model.CanCancelImageLoading);
+            Assert.False(session.IsIndexing);
+            Assert.Equal(2, session.CurrentIndex);
+            Assert.Same(image, model.CurrentImage);
+            Assert.Same(before, session.Items);
+            if (!duringScan)
+            {
+                PixelBuffer late = Pixels();
+                Assert.True(decoder.Pending[0].Token.IsCancellationRequested);
+                decoder.Pending[0].Completion.SetResult(late);
+                await refresh;
+                Assert.Throws<ObjectDisposedException>(() => late.Pixels);
+            }
+        }
+        finally
+        {
+            release.Set();
+            foreach (var pending in decoder.Pending) { pending.Completion.TrySetCanceled(TestContext.Current.CancellationToken); }
+        }
+        await refresh;
+        Assert.Same(before, session.Items);
+        Assert.Same(image, model.CurrentImage);
+    }
+
+    [Fact]
     public async Task DirectionReversalUsesPendingPositionAndCancelsLaterForwardRequest()
     {
         using Files files = new();

@@ -114,23 +114,29 @@ public partial class MainWindow : Window
     private async void OnRefineClick(object sender, RoutedEventArgs e) => await _viewModel.RefineImageAsync();
     private void OnCancelRefinementClick(object sender, RoutedEventArgs e) => _viewModel.CancelRefinement();
 
+    private async void OnCancelImageLoadingClick(object sender, RoutedEventArgs e)
+    {
+        ReturnFocusFromOverlay(LoadingOverlay);
+        await _viewModel.CancelImageLoadingAsync();
+    }
+
     private async void OnRetryBrowsingClick(object sender, RoutedEventArgs e)
     {
-        ReturnFocusFromMessage();
+        ReturnFocusFromOverlay(MessageOverlay);
         await _viewModel.RetryBrowsingAsync();
     }
 
     private async void OnSkipFailedImageClick(object sender, RoutedEventArgs e)
     {
-        ReturnFocusFromMessage();
+        ReturnFocusFromOverlay(MessageOverlay);
         await _viewModel.SkipFailedImageAsync();
     }
 
-    private void ReturnFocusFromMessage()
+    private void ReturnFocusFromOverlay(FrameworkElement overlay)
     {
-        if (!MessageOverlay.IsKeyboardFocusWithin) { return; }
+        if (!overlay.IsKeyboardFocusWithin) { return; }
         if (_viewModel.HasImage) { Viewport.Focus(); }
-        else { WelcomeOpenButton.Focus(); }
+        else if (!WelcomeOpenButton.Focus()) { WelcomeOpenFolderButton.Focus(); }
     }
 
     private void OnFitClick(object sender, RoutedEventArgs e) => Viewport.Fit();
@@ -223,8 +229,8 @@ public partial class MainWindow : Window
         {
             AnnounceBrowsingChange();
         }
-        if ((e.PropertyName is null or "" or nameof(MainWindowViewModel.CanRetryBrowsing))
-            && _viewModel.CanRetryBrowsing && !IsChromeVisible)
+        if ((e.PropertyName is null or "" or nameof(MainWindowViewModel.CanRetryBrowsing) or nameof(MainWindowViewModel.CanCancelImageLoading))
+            && (_viewModel.CanRetryBrowsing || _viewModel.CanCancelImageLoading) && !IsChromeVisible)
         {
             RevealImmersiveControls();
         }
@@ -408,6 +414,13 @@ public partial class MainWindow : Window
         {
             e.Handled = true;
             if (e.Key == Key.Escape || TryApplyZoomInput()) { Viewport.Focus(); }
+            return;
+        }
+        if (action == ViewerAction.DismissOverlay && _viewModel.CanCancelImageLoading)
+        {
+            e.Handled = true;
+            ReturnFocusFromOverlay(LoadingOverlay);
+            await _viewModel.CancelImageLoadingAsync();
             return;
         }
         if (e.Key == Key.Escape && (_viewModel.IsFullScreen || _viewModel.IsSlideshowPlaying))

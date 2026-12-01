@@ -68,8 +68,25 @@ public sealed partial class ImageOpenCoordinator(IImageFilePicker filePicker, II
         ? OpenCandidatesAsync(failed.Paths, failed.Session, failed.Selection, failed.ResetSelection)
         : Task.FromResult(false);
 
-    public async Task<bool> OpenCandidatesAsync(IReadOnlyList<string> paths, ImageBrowseSession? browsing = null,
-        bool selection = false, bool resetSelection = false, CancellationToken cancellationToken = default)
+    public Task<bool> OpenCandidatesAsync(IReadOnlyList<string> paths, ImageBrowseSession? browsing = null,
+        bool selection = false, bool resetSelection = false, CancellationToken cancellationToken = default) =>
+        OpenCandidatesCoreAsync(paths, browsing, selection, resetSelection, cancellationToken);
+
+    public async Task<bool> RefreshImageAsync(string path, ImageBrowseSession browsing, CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (browsing.CurrentPath is null)
+        {
+            return await OpenCandidatesAsync([path], browsing, cancellationToken: cancellationToken);
+        }
+        long version = RequestVersion;
+        ImageBrowseSession.BrowseSnapshot? snapshot = await browsing.ReadRefreshSnapshotAsync(cancellationToken);
+        if (_disposed || version != RequestVersion || snapshot is null || cancellationToken.IsCancellationRequested) { return false; }
+        return await OpenCandidatesCoreAsync([path], browsing, false, false, cancellationToken, snapshot);
+    }
+
+    private async Task<bool> OpenCandidatesCoreAsync(IReadOnlyList<string> paths, ImageBrowseSession? browsing,
+        bool selection, bool resetSelection, CancellationToken cancellationToken, ImageBrowseSession.BrowseSnapshot? refresh = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(paths);
@@ -165,7 +182,11 @@ public sealed partial class ImageOpenCoordinator(IImageFilePicker filePicker, II
                 long? indexingRevision = null;
                 if (session is not null)
                 {
-                    if (selection)
+                    if (refresh is not null)
+                    {
+                        session.CommitSnapshot(refresh, path);
+                    }
+                    else if (selection)
                     {
                         session.CommitSelection(paths.Skip(SkippedCandidateCount).ToArray(), path);
                     }
@@ -218,8 +239,9 @@ public sealed partial class ImageOpenCoordinator(IImageFilePicker filePicker, II
                 frameSession?.Dispose();
             }
         }
-        if (version == Volatile.Read(ref _requestVersion))
+        if (version == Volatile.Read(ref _requestVersion) && !token.IsCancellationRequested)
         {
+            if (refresh is not null) { session!.CommitSnapshot(refresh, targetPath); }
             _failedFileOpen = new(paths.ToArray(), session, selection, resetSelection);
             State = previous with { Status = ImageOpenStatus.Error, PendingPath = failedPath, Error = MapError(lastError!) };
         }
@@ -398,6 +420,13 @@ public sealed partial class ImageOpenCoordinator(IImageFilePicker filePicker, II
         {
             State = State with { Status = State.Image is null ? ImageOpenStatus.Empty : ImageOpenStatus.Loaded, PendingPath = null };
         }
+    }
+
+    public void CancelImageLoad(ImageBrowseSession browsing)
+    {
+        browsing.CancelIndexing();
+        browsing.DiscardPreparedSnapshot();
+        CancelPendingOpen();
     }
 
     public void Dispose()
