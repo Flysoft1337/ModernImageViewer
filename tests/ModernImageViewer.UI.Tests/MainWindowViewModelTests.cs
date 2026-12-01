@@ -331,6 +331,8 @@ public sealed class MainWindowViewModelTests
         themes.Apply(Themes.AppTheme.Dark);
         ThumbnailTestDecoder decoder = new(paths[0], paths[1]);
         MainWindow window = new(model, themes, thumbnailDecoder: decoder) { Width = 720, Height = 480 };
+        SynchronizationContext? previousContext = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(window.Dispatcher));
         try
         {
             window.Show();
@@ -382,9 +384,13 @@ public sealed class MainWindowViewModelTests
         finally
         {
             decoder.FinishFirstDecode();
-            window.Close();
-            highContrast = false;
-            themes.RefreshPalette();
+            try
+            {
+                window.Close();
+                highContrast = false;
+                themes.RefreshPalette();
+            }
+            finally { SynchronizationContext.SetSynchronizationContext(previousContext); }
         }
     }
 
