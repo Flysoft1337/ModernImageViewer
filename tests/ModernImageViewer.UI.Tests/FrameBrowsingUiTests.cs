@@ -316,10 +316,12 @@ public sealed class FrameBrowsingUiTests
             Session animation = new(ImageSequenceKind.Animation);
             Session pages = new(ImageSequenceKind.Pages);
             Session closing = new(ImageSequenceKind.Animation);
-            using ImageOpenCoordinator coordinator = new(new Picker(), new Decoder(null, animation, pages, null, closing));
+            Decoder decoder = new(null, null, null, animation, pages, null, closing);
+            using ImageOpenCoordinator coordinator = new(new Picker(), decoder);
             ImageBrowseSession browse = new();
             using MainWindowViewModel model = new(localization, coordinator, browse, imageClipboard: new Clipboard());
-            using ThemeService themes = new();
+            bool highContrast = true;
+            using ThemeService themes = new(settings, () => highContrast);
             window = new(model, themes) { Width = 720, Height = 480 };
             window.Show();
             window.Activate();
@@ -331,9 +333,11 @@ public sealed class FrameBrowsingUiTests
             Drain(window);
             Assert.Null(FrameViewportTests.Field<DispatcherTimer>(window, "_frameTimer"));
             Assert.Equal(0, model.ActiveFrameControllers);
+            VerifyHighContrast(window, model, themes, settings, () => highContrast = false);
             VerifySlideshowStatus(window, model, themes, localization);
             VerifyBrowsingTabOrder(window, model, themes, localization);
             VerifyBrowsingAccessibility(window, model, localization);
+            VerifyBrowsingRecovery(window, model, localization, coordinator, browse, decoder);
             OpenSelection(coordinator, browse, "frames.gif");
             Drain(window);
             Assert.True(window.IsActive);
@@ -395,6 +399,66 @@ public sealed class FrameBrowsingUiTests
             Assert.Equal(0, model.ActiveFrameControllers);
         }
         finally { window?.Close(); }
+    }
+
+    private static void VerifyHighContrast(MainWindow window, MainWindowViewModel model, ThemeService themes,
+        Settings settings, Action disableHighContrast)
+    {
+        var viewport = (ImageViewport)window.FindName("Viewport");
+        var zoom = (TextBox)window.FindName("ZoomInput");
+        var settingsButton = (Button)window.FindName("SettingsButton");
+        var items = (ItemsControl)window.FindName("FilmstripItems");
+        var slideshow = (Button)window.FindName("SlideshowStatusButton");
+        var slideshowIcon = (System.Windows.Shapes.Path)window.FindName("SlideshowStatusIcon");
+        bool showFilmstrip = model.ShowFilmstrip;
+        try
+        {
+            Assert.Null(settings.Theme);
+            Assert.Equal(SystemColors.WindowColor, Assert.IsType<SolidColorBrush>(window.Background).Color);
+            themes.Apply(AppTheme.Light);
+            model.ShowFilmstrip = true;
+            Drain(window);
+
+            Assert.Equal(SystemColors.WindowColor, Assert.IsType<SolidColorBrush>(viewport.CanvasBackground).Color);
+            Assert.Equal(SystemColors.WindowTextColor, Assert.IsType<SolidColorBrush>(window.Foreground).Color);
+            Assert.Equal(SystemColors.HighlightColor, Assert.IsType<SolidColorBrush>(zoom.SelectionBrush).Color);
+            Assert.Equal(SystemColors.HighlightTextColor, Assert.IsType<SolidColorBrush>(zoom.SelectionTextBrush).Color);
+            Assert.Equal(1, zoom.SelectionOpacity);
+
+            var presenter = Assert.IsType<ContentPresenter>(items.ItemContainerGenerator.ContainerFromIndex(0));
+            var thumbnail = Assert.IsType<Button>(presenter.ContentTemplate.FindName("FilmstripThumbnail", presenter));
+            Assert.Equal(SystemColors.HighlightColor, Assert.IsType<SolidColorBrush>(thumbnail.Background).Color);
+            Assert.Equal(SystemColors.HighlightTextColor, Assert.IsType<SolidColorBrush>(thumbnail.Foreground).Color);
+
+            model.IsSlideshowPlaying = true;
+            Drain(window);
+            Assert.Equal(SystemColors.HighlightColor, Assert.IsType<SolidColorBrush>(slideshow.Background).Color);
+            Assert.Equal(SystemColors.HighlightTextColor, Assert.IsType<SolidColorBrush>(slideshowIcon.Stroke).Color);
+            model.IsSlideshowPlaying = false;
+
+            Assert.True(settingsButton.Focus());
+            Drain(window);
+            var focusBorder = Assert.IsType<Border>(settingsButton.Template.FindName("ButtonBorder", settingsButton));
+            Assert.Equal(new Thickness(2), focusBorder.BorderThickness);
+            Assert.Equal(SystemColors.WindowTextColor, Assert.IsType<SolidColorBrush>(focusBorder.BorderBrush).Color);
+            MenuUiRegression.VerifyHighContrastMenu(window);
+            MenuUiRegression.SaveScreenshot(window, "windows-high-contrast-720x480");
+        }
+        finally
+        {
+            model.IsSlideshowPlaying = false;
+            model.ShowFilmstrip = showFilmstrip;
+            disableHighContrast();
+            themes.RefreshPalette();
+            Drain(window);
+        }
+
+        Assert.Equal(AppTheme.Light, themes.CurrentTheme);
+        Assert.Equal("Light", settings.Theme);
+        Assert.Equal((Color)window.FindResource("Color.Window"), Assert.IsType<SolidColorBrush>(window.Background).Color);
+        Assert.Equal(0.3, zoom.SelectionOpacity);
+        themes.Apply(AppTheme.Dark);
+        Drain(window);
     }
 
     private static void VerifyBrowsingTabOrder(MainWindow window, MainWindowViewModel model, ThemeService themes, LocalizationService localization)
@@ -559,6 +623,46 @@ public sealed class FrameBrowsingUiTests
             Drain(window);
             viewport.Focus();
         }
+    }
+
+    private static void VerifyBrowsingRecovery(MainWindow window, MainWindowViewModel model, LocalizationService localization,
+        ImageOpenCoordinator coordinator, ImageBrowseSession browse, Decoder decoder)
+    {
+        string[] files = [Path.GetFullPath("static.png"), Path.GetFullPath("corrupt.png"), Path.GetFullPath("tail.png")];
+        Assert.True(coordinator.OpenCandidatesAsync(files, browse, selection: true).GetAwaiter().GetResult());
+        PixelBuffer image = model.CurrentImage!;
+        ImageViewport viewport = (ImageViewport)window.FindName("Viewport");
+        Button retry = (Button)window.FindName("RetryBrowsingButton");
+        Button skip = (Button)window.FindName("SkipFailedImageButton");
+        decoder.CorruptPath = files[1];
+        Assert.False(model.OpenPathAsync(files[1]).GetAwaiter().GetResult());
+        Drain(window);
+        Assert.Same(image, model.CurrentImage);
+        Assert.Equal(localization.GetString("Browsing_Retry"), AutomationProperties.GetName(retry));
+        Assert.Equal(localization.GetString("Browsing_SkipFailedImage"), AutomationProperties.GetName(skip));
+        Assert.True(retry.IsVisible && skip.IsVisible);
+        Assert.True(retry.Focus());
+        Assert.Same(skip, MoveTabFocus(FocusNavigationDirection.Next));
+        string? output = Environment.GetEnvironmentVariable("MIV_UI_SCREENSHOT_DIRECTORY");
+        if (!string.IsNullOrWhiteSpace(output))
+        {
+            Directory.CreateDirectory(output);
+            typeof(MainWindowViewModelTests).GetMethod("SaveScreenshot", BindingFlags.Static | BindingFlags.NonPublic)!
+                .Invoke(null, [window, Path.Combine(output, "browsing-recovery-720x480.png")]);
+        }
+
+        retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Drain(window);
+        Assert.Equal(ImageOpenError.CorruptFile, model.Presentation.Error);
+        Assert.Same(image, model.CurrentImage);
+        Assert.True(viewport.IsKeyboardFocused);
+        Assert.True(skip.Focus());
+        skip.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Drain(window);
+        Assert.Equal(files[2], model.CurrentFilePath);
+        Assert.False(retry.IsVisible);
+        Assert.False(skip.IsVisible);
+        Assert.True(viewport.IsKeyboardFocused);
     }
 
     private static void PressFocusShortcut(MainWindow window)
@@ -862,8 +966,13 @@ public sealed class FrameBrowsingUiTests
         private readonly Queue<IImageFrameSession?> _sessions = new(sessions);
         public int StaticCalls { get; private set; }
         public bool LimitSessionOpen { get; set; }
+        public string? CorruptPath { get; set; }
         public Task<IImageFrameSession?> TryOpenFrameSessionAsync(string path, CancellationToken cancellationToken)
         {
+            if (path == CorruptPath)
+            {
+                return Task.FromException<IImageFrameSession?>(new ImageDecodeException(ImageOpenError.CorruptFile));
+            }
             if (LimitSessionOpen)
             {
                 LimitSessionOpen = false;

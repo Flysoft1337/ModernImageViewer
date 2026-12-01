@@ -27,9 +27,9 @@ public sealed partial class MainWindowViewModel
                 if (!IsCurrent() || !CanApplyWatchedChanges() || !batchIsCurrent()) { return false; }
                 commit = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 _fileOperation = commit;
-                if (_messageKey is "Error_FolderReadFailed" or "Error_FolderAccessDenied" or "FolderWatch_Unavailable")
+                if (_statusMessage.Key is "Error_FolderReadFailed" or "Error_FolderAccessDenied" or "FolderWatch_Unavailable")
                 {
-                    _messageKey = null;
+                    _statusMessage = default;
                 }
                 if (changed) { InvalidateBrowsingCache(); }
                 return true;
@@ -39,7 +39,7 @@ public sealed partial class MainWindowViewModel
         {
             if (IsCurrent())
             {
-                ShowMessage(exception is IOException ? "Error_FolderReadFailed" : "Error_FolderAccessDenied");
+                ShowFolderReadFailure(exception, RefreshFolderAsync);
             }
             return true;
         }

@@ -25,6 +25,9 @@ public sealed partial class ImageOpenCoordinator(IImageFilePicker filePicker, II
     private ImageBrowseSession? _indexingSession;
     private bool _disposed;
     private ImageOpenState _state = new(ImageOpenStatus.Empty);
+    private FailedFileOpen? _failedFileOpen;
+
+    private sealed record FailedFileOpen(string[] Paths, ImageBrowseSession? Session, bool Selection, bool ResetSelection);
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -34,6 +37,7 @@ public sealed partial class ImageOpenCoordinator(IImageFilePicker filePicker, II
         private set
         {
             _state = value;
+            if (value.Status != ImageOpenStatus.Error) { _failedFileOpen = null; }
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(State)));
         }
     }
@@ -57,6 +61,12 @@ public sealed partial class ImageOpenCoordinator(IImageFilePicker filePicker, II
 
     public Task<bool> OpenAsync(string path, CancellationToken cancellationToken = default) =>
         OpenCandidatesAsync([path], cancellationToken: cancellationToken);
+
+    public bool CanRetryFailedOpen => !_disposed && _failedFileOpen is not null;
+
+    public Task<bool> RetryFailedOpenAsync() => CanRetryFailedOpen && _failedFileOpen is { } failed
+        ? OpenCandidatesAsync(failed.Paths, failed.Session, failed.Selection, failed.ResetSelection)
+        : Task.FromResult(false);
 
     public async Task<bool> OpenCandidatesAsync(IReadOnlyList<string> paths, ImageBrowseSession? browsing = null,
         bool selection = false, bool resetSelection = false, CancellationToken cancellationToken = default)
@@ -210,6 +220,7 @@ public sealed partial class ImageOpenCoordinator(IImageFilePicker filePicker, II
         }
         if (version == Volatile.Read(ref _requestVersion))
         {
+            _failedFileOpen = new(paths.ToArray(), session, selection, resetSelection);
             State = previous with { Status = ImageOpenStatus.Error, PendingPath = failedPath, Error = MapError(lastError!) };
         }
         return false;

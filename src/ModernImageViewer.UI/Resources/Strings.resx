@@ -15,6 +15,8 @@
   <data name="Command_ActualSize" xml:space="preserve"><value>100%</value></data>
   <data name="Status_Empty" xml:space="preserve"><value>Open an image to begin</value></data>
   <data name="Status_Loading" xml:space="preserve"><value>Loading image…</value></data>
+  <data name="Browsing_Retry" xml:space="preserve"><value>Retry</value></data>
+  <data name="Browsing_SkipFailedImage" xml:space="preserve"><value>Skip image</value></data>
   <data name="Error_FileNotFound" xml:space="preserve"><value>The file could not be found.</value></data>
   <data name="Error_AccessDenied" xml:space="preserve"><value>Access to the file was denied.</value></data>
   <data name="Error_UnsupportedFormat" xml:space="preserve"><value>This image format or its features are not supported.</value></data>
