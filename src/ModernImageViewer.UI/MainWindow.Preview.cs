@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Windows;
 using System.Windows.Threading;
 
 using ModernImageViewer.Application.Images;
@@ -9,6 +10,12 @@ namespace ModernImageViewer.UI;
 
 public partial class MainWindow
 {
+    private static readonly DependencyPropertyKey ThumbnailReloadVersionPropertyKey = DependencyProperty.RegisterReadOnly(
+        nameof(ThumbnailReloadVersion), typeof(int), typeof(MainWindow), new PropertyMetadata(0));
+
+    public static readonly DependencyProperty ThumbnailReloadVersionProperty = ThumbnailReloadVersionPropertyKey.DependencyProperty;
+    public int ThumbnailReloadVersion => (int)GetValue(ThumbnailReloadVersionProperty);
+
     private readonly DispatcherTimer _previewTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
     private Guid? _previewSourceIdentity;
 
@@ -20,7 +27,11 @@ public partial class MainWindow
         _previewTimer.Tick += OnPreviewTimer;
     }
 
-    private void OnBrowsingCacheInvalidated(object? sender, EventArgs e) => Controls.ThumbnailImage.ClearCache();
+    private void OnBrowsingCacheInvalidated(object? sender, bool reloadThumbnails)
+    {
+        Controls.ThumbnailImage.ClearCache();
+        if (reloadThumbnails) { SetValue(ThumbnailReloadVersionPropertyKey, ThumbnailReloadVersion + 1); }
+    }
 
     private void OnPreviewTargetChanged(object? sender, PixelSize target)
     {

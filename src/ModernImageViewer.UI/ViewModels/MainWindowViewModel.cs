@@ -99,6 +99,8 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
 
     public string CanvasLabel => Text("Accessibility_Canvas");
     public string CurrentThumbnailLabel => Text("Accessibility_CurrentThumbnail");
+    public string ThumbnailLoadingLabel => Text("Thumbnail_Loading");
+    public string ThumbnailUnavailableLabel => Text("Thumbnail_Unavailable");
 
     public string CurrentFileName => Presentation.IsMemorySource ? Text("Clipboard_Image") : _coordinator.State.FilePath is null
         ? string.Empty
@@ -509,7 +511,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         string path = CurrentFilePath;
         NotifyBrowsingOpenRequested();
         _coordinator.CancelPendingOpen();
-        InvalidateBrowsingCache();
+        InvalidateBrowsingCache(reloadThumbnails: true);
         _coordinator.ClearPreviewCache();
         try
         {

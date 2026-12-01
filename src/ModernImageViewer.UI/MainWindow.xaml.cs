@@ -281,7 +281,6 @@ public partial class MainWindow : Window
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
-        ThumbnailImage.ClearCache();
         await _viewModel.RefreshFolderAsync();
         if (IsLoaded) { _folderMonitor?.Update(_viewModel, Dispatcher, retry: true); }
     }

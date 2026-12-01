@@ -5,11 +5,11 @@ namespace ModernImageViewer.UI.ViewModels;
 public sealed partial class MainWindowViewModel
 {
     private string? _navigationTarget;
-    public event EventHandler? BrowsingCacheInvalidated;
+    public event EventHandler<bool>? BrowsingCacheInvalidated;
     public event EventHandler? BrowsingOpenRequested;
     private void NotifyBrowsingOpenRequested() => BrowsingOpenRequested?.Invoke(this, EventArgs.Empty);
     public bool IsNavigationReady => HasImage && !_isIndexingFolder && !_browseSession.IsIndexing && !IsSorting;
-    private void InvalidateBrowsingCache() => BrowsingCacheInvalidated?.Invoke(this, EventArgs.Empty);
+    private void InvalidateBrowsingCache(bool reloadThumbnails = false) => BrowsingCacheInvalidated?.Invoke(this, reloadThumbnails);
     private int NavigationIndex
     {
         get

@@ -1,6 +1,11 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Controls;
+using System.Windows.Threading;
 
 using ModernImageViewer.Application.Browsing;
 using ModernImageViewer.Application.Editing;
@@ -8,6 +13,7 @@ using ModernImageViewer.Application.Images;
 using ModernImageViewer.Application.Integration;
 using ModernImageViewer.Imaging;
 using ModernImageViewer.UI.Commands;
+using ModernImageViewer.UI.Controls;
 using ModernImageViewer.UI.Localization;
 using ModernImageViewer.UI.ViewModels;
 
@@ -289,6 +295,7 @@ public sealed class MainWindowViewModelTests
                 associations.Close();
                 FrameBrowsingUiTests.VerifyCompactWindowScreenshotsAndTimers();
                 IconSizeBrowsingTests.VerifySizeMenu(themes, localization);
+                VerifyThumbnailStates();
             }
             catch (Exception exception)
             {
@@ -306,6 +313,116 @@ public sealed class MainWindowViewModelTests
         if (failure is not null)
         {
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        }
+    }
+
+    private static void VerifyThumbnailStates()
+    {
+        using ImageDirectory directory = new();
+        string[] paths = [directory.First, directory.Second, directory.Third];
+        using ImageOpenCoordinator coordinator = new(new FixedFilePicker(null), new PreviewDecoder { SourceSize = new(100, 64) });
+        MemorySettings settings = new();
+        LocalizationService localization = new(settings);
+        localization.SetCulture("en-US");
+        ImageBrowseSession session = new();
+        using MainWindowViewModel model = new(localization, coordinator, session);
+        bool highContrast = false;
+        using Themes.ThemeService themes = new(settings, () => highContrast);
+        themes.Apply(Themes.AppTheme.Dark);
+        ThumbnailTestDecoder decoder = new(paths[0], paths[1]);
+        MainWindow window = new(model, themes, thumbnailDecoder: decoder) { Width = 720, Height = 480 };
+        try
+        {
+            window.Show();
+            model.ShowFilmstrip = true;
+            Assert.True(coordinator.OpenCandidatesAsync(paths, session, selection: true,
+                cancellationToken: TestContext.Current.CancellationToken).GetAwaiter().GetResult());
+            DrainBindings(window);
+            ItemsControl strip = Assert.IsType<ItemsControl>(window.FindName("FilmstripItems"));
+            ContentPresenter[] tiles = Enumerable.Range(0, paths.Length).Select(index =>
+                Assert.IsType<ContentPresenter>(strip.ItemContainerGenerator.ContainerFromIndex(index))).ToArray();
+            ThumbnailImage[] thumbnails = tiles.Select(tile =>
+                Assert.IsType<ThumbnailImage>(tile.ContentTemplate.FindName("Thumbnail", tile))).ToArray();
+
+            WaitForThumbnails(() => decoder.FirstDecodeStarted.Task.IsCompleted
+                && thumbnails[1].LoadState == ThumbnailLoadState.Unavailable && thumbnails[2].LoadState == ThumbnailLoadState.Ready);
+            Assert.Equal(ThumbnailLoadState.Loading, thumbnails[0].LoadState);
+            Assert.NotNull(thumbnails[2].Source);
+            Button current = Assert.IsType<Button>(tiles[0].ContentTemplate.FindName("FilmstripThumbnail", tiles[0]));
+            Button unavailable = Assert.IsType<Button>(tiles[1].ContentTemplate.FindName("FilmstripThumbnail", tiles[1]));
+            AutomationPeer peer = UIElementAutomationPeer.CreatePeerForElement(current)!;
+            Assert.Equal("Current image", peer.GetItemStatus());
+            Assert.Equal("Loading…", peer.GetHelpText());
+            Assert.Equal(System.IO.Path.GetFileName(paths[1]), unavailable.ToolTip);
+            Assert.Equal("No preview", AutomationProperties.GetHelpText(unavailable));
+            string? output = Environment.GetEnvironmentVariable("MIV_UI_SCREENSHOT_DIRECTORY");
+            if (!string.IsNullOrWhiteSpace(output))
+            {
+                Directory.CreateDirectory(output);
+                SaveScreenshot(window, System.IO.Path.Combine(output, "thumbnail-states-720x480.png"));
+            }
+
+            highContrast = true;
+            themes.RefreshPalette();
+            localization.SetCulture("zh-CN");
+            DrainBindings(window);
+            TextBlock label = Assert.IsType<TextBlock>(tiles[1].ContentTemplate.FindName("ThumbnailPlaceholderText", tiles[1]));
+            Assert.Equal("无预览", label.Text);
+            Assert.Equal(SystemColors.WindowTextColor, Assert.IsType<System.Windows.Media.SolidColorBrush>(label.Foreground).Color);
+
+            decoder.Recover();
+            Task refresh = model.RefreshFolderAsync();
+            WaitForThumbnails(() => refresh.IsCompleted && thumbnails.All(tile => tile.LoadState == ThumbnailLoadState.Ready));
+            refresh.GetAwaiter().GetResult();
+            Assert.True(decoder.FirstDecodeStarted.Task.Result.IsCancellationRequested);
+            Assert.Equal(paths[0], model.CurrentFilePath);
+            Assert.Same(tiles[0], strip.ItemContainerGenerator.ContainerFromIndex(0));
+            Assert.Empty(AutomationProperties.GetHelpText(unavailable));
+        }
+        finally
+        {
+            decoder.FinishFirstDecode();
+            window.Close();
+            highContrast = false;
+            themes.RefreshPalette();
+        }
+    }
+
+    private static void WaitForThumbnails(Func<bool> ready)
+    {
+        DispatcherFrame frame = new();
+        long deadline = Environment.TickCount64 + 5000;
+        DispatcherTimer timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(10) };
+        timer.Tick += (_, _) => frame.Continue = !ready() && Environment.TickCount64 < deadline;
+        timer.Start();
+        try { Dispatcher.PushFrame(frame); }
+        finally { timer.Stop(); }
+        Assert.True(ready(), "Thumbnail states did not settle.");
+    }
+
+    private sealed class ThumbnailTestDecoder(string slowPath, string unavailablePath) : IThumbnailDecoder
+    {
+        private readonly TaskCompletionSource<PixelBuffer> _firstDecode = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private volatile bool _recovered;
+
+        public TaskCompletionSource<CancellationToken> FirstDecodeStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Recover() => _recovered = true;
+
+        public void FinishFirstDecode() => _firstDecode.TrySetException(new ImageDecodeException(ImageOpenError.CorruptFile));
+
+        public Task<PixelBuffer> DecodeThumbnailAsync(string path, PixelSize maximumSize, CancellationToken cancellationToken)
+        {
+            if (!_recovered && path == slowPath)
+            {
+                FirstDecodeStarted.TrySetResult(cancellationToken);
+                return _firstDecode.Task;
+            }
+            if (!_recovered && path == unavailablePath)
+            {
+                return Task.FromException<PixelBuffer>(new ImageDecodeException(ImageOpenError.CorruptFile));
+            }
+            return Task.FromResult(FrameViewportTests.Pixels(170));
         }
     }
 

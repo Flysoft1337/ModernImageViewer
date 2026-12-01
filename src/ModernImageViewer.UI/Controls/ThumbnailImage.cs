@@ -9,6 +9,14 @@ using ModernImageViewer.Imaging;
 
 namespace ModernImageViewer.UI.Controls;
 
+public enum ThumbnailLoadState
+{
+    Empty,
+    Loading,
+    Ready,
+    Unavailable,
+}
+
 public sealed class ThumbnailImage : Image, IDisposable
 {
     private static readonly PixelSize MaximumSize = new(224, 140);
@@ -22,6 +30,14 @@ public sealed class ThumbnailImage : Image, IDisposable
 
     public static readonly DependencyProperty DecoderProperty = DependencyProperty.Register(
         nameof(Decoder), typeof(IThumbnailDecoder), typeof(ThumbnailImage), new PropertyMetadata(null, OnInputChanged));
+
+    public static readonly DependencyProperty ReloadVersionProperty = DependencyProperty.Register(
+        nameof(ReloadVersion), typeof(int), typeof(ThumbnailImage), new PropertyMetadata(0, OnInputChanged));
+
+    private static readonly DependencyPropertyKey LoadStatePropertyKey = DependencyProperty.RegisterReadOnly(
+        nameof(LoadState), typeof(ThumbnailLoadState), typeof(ThumbnailImage), new PropertyMetadata(ThumbnailLoadState.Empty));
+
+    public static readonly DependencyProperty LoadStateProperty = LoadStatePropertyKey.DependencyProperty;
 
     public ThumbnailImage()
     {
@@ -41,6 +57,14 @@ public sealed class ThumbnailImage : Image, IDisposable
         set => SetValue(DecoderProperty, value);
     }
 
+    public int ReloadVersion
+    {
+        get => (int)GetValue(ReloadVersionProperty);
+        set => SetValue(ReloadVersionProperty, value);
+    }
+
+    public ThumbnailLoadState LoadState => (ThumbnailLoadState)GetValue(LoadStateProperty);
+
     public static void ClearCache() => Cache.Clear();
     internal static (int Count, long Bytes) Retained => Cache.Retained;
 
@@ -51,6 +75,7 @@ public sealed class ThumbnailImage : Image, IDisposable
         _loadCancellation?.Dispose();
         _loadCancellation = null;
         Source = null;
+        SetValue(LoadStatePropertyKey, ThumbnailLoadState.Empty);
         GC.SuppressFinalize(this);
     }
 
@@ -66,29 +91,42 @@ public sealed class ThumbnailImage : Image, IDisposable
         }
 
         int version = _loadVersion;
-        _loadCancellation = new CancellationTokenSource();
-        CancellationToken token = _loadCancellation.Token;
+        CancellationTokenSource cancellation = new();
+        _loadCancellation = cancellation;
+        CancellationToken token = cancellation.Token;
+        bool IsCurrent() => version == _loadVersion && IsLoaded && !token.IsCancellationRequested;
+        SetValue(LoadStatePropertyKey, ThumbnailLoadState.Loading);
         try
         {
             // File metadata, decoder work and WPF pixel copies all stay off the UI thread.
-            var result = await Task.Run(() => GetThumbnailAsync(path, decoder, token), token);
-            token.ThrowIfCancellationRequested();
-            if (IsLoaded && version == _loadVersion && StringComparer.OrdinalIgnoreCase.Equals(path, FilePath)
-                && ReferenceEquals(decoder, Decoder) && Cache.Generation == result.Generation)
+            BitmapSource thumbnail = await Task.Run(() => GetThumbnailAsync(path, decoder, token), token);
+            if (IsCurrent())
             {
-                Source = result.Source;
+                Source = thumbnail;
+                SetValue(LoadStatePropertyKey, ThumbnailLoadState.Ready);
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException)
+        {
+            if (IsCurrent()) { SetValue(LoadStatePropertyKey, ThumbnailLoadState.Empty); }
+        }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
             or NotSupportedException or ArgumentException or FormatException or ImageDecodeException
             or System.Runtime.InteropServices.COMException or ImageSizeLimitExceededException)
         {
-            // Keep the tile placeholder; opening the file reports its decoding error.
+            if (IsCurrent()) { SetValue(LoadStatePropertyKey, ThumbnailLoadState.Unavailable); }
+        }
+        finally
+        {
+            if (ReferenceEquals(_loadCancellation, cancellation))
+            {
+                _loadCancellation = null;
+                cancellation.Dispose();
+            }
         }
     }
 
-    private static async Task<(BitmapSource Source, long Generation)> GetThumbnailAsync(
+    private static async Task<BitmapSource> GetThumbnailAsync(
         string path, IThumbnailDecoder decoder, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -97,7 +135,7 @@ public sealed class ThumbnailImage : Image, IDisposable
         if (Cache.TryGet(key, out BitmapSource? cached))
         {
             token.ThrowIfCancellationRequested();
-            return (cached!, generation);
+            return cached;
         }
 
         await DecodeSlots.WaitAsync(token).ConfigureAwait(false);
@@ -106,7 +144,7 @@ public sealed class ThumbnailImage : Image, IDisposable
             token.ThrowIfCancellationRequested();
             if (Cache.TryGet(key, out cached))
             {
-                return (cached!, generation);
+                return cached;
             }
 
             using PixelBuffer pixels = await decoder.DecodeThumbnailAsync(path, MaximumSize, token).ConfigureAwait(false);
@@ -118,13 +156,13 @@ public sealed class ThumbnailImage : Image, IDisposable
             token.ThrowIfCancellationRequested();
 
             // A changed file or an F5 cache clear must not be repopulated by an old decode.
-            if (key == ReadFileStamp(path))
+            if (key != ReadFileStamp(path))
             {
-                long pixelBytes = checked((long)pixels.Size.Width * pixels.Size.Height * 4);
-                Cache.Store(key, thumbnail, pixelBytes, generation);
+                throw new IOException("The file changed while generating its thumbnail.");
             }
-
-            return (thumbnail, generation);
+            long pixelBytes = checked((long)pixels.Size.Width * pixels.Size.Height * 4);
+            Cache.Store(key, thumbnail, pixelBytes, generation);
+            return thumbnail;
         }
         finally
         {

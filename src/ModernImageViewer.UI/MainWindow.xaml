@@ -364,7 +364,45 @@
                         AutomationProperties.Name="{Binding FilmstripLabel}"
                         KeyboardNavigation.TabNavigation="Once" KeyboardNavigation.DirectionalNavigation="Contained">
             <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-            <ItemsControl.ItemTemplate><DataTemplate><Button x:Name="FilmstripThumbnail" Style="{StaticResource ThumbnailButtonStyle}" FocusVisualStyle="{StaticResource BrowsingFocusVisualStyle}" Click="OnThumbnailClick" Loaded="OnThumbnailLoaded" ToolTip="{Binding FileName}" AutomationProperties.Name="{Binding FileName}"><StackPanel><Grid Width="84" Height="56" Background="{DynamicResource CanvasBrush}"><Path Stroke="{DynamicResource SecondaryTextBrush}" Data="{StaticResource Icon.Image}" Opacity="0.4"><Path.Style><Style TargetType="Path" BasedOn="{StaticResource IconStyle}"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding Source, ElementName=Thumbnail}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers></Style></Path.Style></Path><controls:ThumbnailImage x:Name="Thumbnail" FilePath="{Binding FilePath}" Decoder="{Binding ThumbnailDecoder, RelativeSource={RelativeSource AncestorType=Window}}" Stretch="Uniform" /></Grid><TextBlock Text="{Binding FileName}" Margin="2,6,2,0" FontSize="10" TextTrimming="CharacterEllipsis" TextAlignment="Center" /></StackPanel></Button></DataTemplate></ItemsControl.ItemTemplate>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Button x:Name="FilmstripThumbnail" Style="{StaticResource ThumbnailButtonStyle}" FocusVisualStyle="{StaticResource BrowsingFocusVisualStyle}"
+                        Click="OnThumbnailClick" Loaded="OnThumbnailLoaded" ToolTip="{Binding FileName}" AutomationProperties.Name="{Binding FileName}"
+                        AutomationProperties.HelpText="{Binding Text, ElementName=ThumbnailPlaceholderText}">
+                  <StackPanel>
+                    <Grid Width="84" Height="56" Background="{DynamicResource CanvasBrush}">
+                      <controls:ThumbnailImage x:Name="Thumbnail" FilePath="{Binding FilePath}" Stretch="Uniform"
+                                               Decoder="{Binding ThumbnailDecoder, RelativeSource={RelativeSource AncestorType=Window}}"
+                                               ReloadVersion="{Binding ThumbnailReloadVersion, RelativeSource={RelativeSource AncestorType=Window}}" />
+                      <StackPanel x:Name="ThumbnailPlaceholder" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                        <Path x:Name="ThumbnailPlaceholderIcon" Style="{StaticResource IconStyle}"
+                              Stroke="{DynamicResource SecondaryTextBrush}" Data="{StaticResource Icon.Image}" />
+                        <TextBlock x:Name="ThumbnailPlaceholderText" Margin="0,3,0,0" FontSize="10" TextAlignment="Center"
+                                   Foreground="{DynamicResource SecondaryTextBrush}" Visibility="Collapsed" />
+                      </StackPanel>
+                    </Grid>
+                    <TextBlock Text="{Binding FileName}" Margin="2,6,2,0" FontSize="10" TextTrimming="CharacterEllipsis" TextAlignment="Center" />
+                  </StackPanel>
+                </Button>
+                <DataTemplate.Triggers>
+                  <DataTrigger Binding="{Binding LoadState, ElementName=Thumbnail}" Value="{x:Static controls:ThumbnailLoadState.Ready}">
+                    <Setter TargetName="ThumbnailPlaceholder" Property="Visibility" Value="Collapsed" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding LoadState, ElementName=Thumbnail}" Value="{x:Static controls:ThumbnailLoadState.Loading}">
+                    <Setter TargetName="ThumbnailPlaceholderIcon" Property="Data" Value="{StaticResource Icon.More}" />
+                    <Setter TargetName="ThumbnailPlaceholderText" Property="Visibility" Value="Visible" />
+                    <Setter TargetName="ThumbnailPlaceholderText" Property="Text"
+                            Value="{Binding DataContext.ThumbnailLoadingLabel, RelativeSource={RelativeSource AncestorType=Window}}" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding LoadState, ElementName=Thumbnail}" Value="{x:Static controls:ThumbnailLoadState.Unavailable}">
+                    <Setter TargetName="ThumbnailPlaceholderIcon" Property="Data" Value="{StaticResource Icon.ImageUnavailable}" />
+                    <Setter TargetName="ThumbnailPlaceholderText" Property="Visibility" Value="Visible" />
+                    <Setter TargetName="ThumbnailPlaceholderText" Property="Text"
+                            Value="{Binding DataContext.ThumbnailUnavailableLabel, RelativeSource={RelativeSource AncestorType=Window}}" />
+                  </DataTrigger>
+                </DataTemplate.Triggers>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
           </ItemsControl>
         </ScrollViewer>
       </StackPanel>
