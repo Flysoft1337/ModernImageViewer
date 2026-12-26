@@ -74,6 +74,67 @@ public sealed class FrameCoordinatorTests
         Assert.Equal(version, coordinator.RequestVersion);
     }
 
+    [Theory]
+    [InlineData(ImageSequenceKind.Animation)]
+    [InlineData(ImageSequenceKind.Pages)]
+    public async Task CancelledFileSwitchRestoresNavigationWithoutDecodingTheDisplayedFrame(ImageSequenceKind kind)
+    {
+        Session original = new(kind);
+        Session pending = new();
+        Session restored = new(kind);
+        using ImageOpenCoordinator coordinator = new(new Picker(), new Decoder(original, pending, restored));
+        await OpenFirst(coordinator, original);
+        Task<bool> seek = coordinator.PresentFrameAsync(1, TestContext.Current.CancellationToken);
+        PixelBuffer displayed = original.Requests[^1].Complete(24);
+        Assert.True(await seek);
+
+        Task<bool> next = coordinator.OpenAsync("next.gif", TestContext.Current.CancellationToken);
+        coordinator.CancelPendingOpen();
+        await coordinator.RestoreCurrentFileFramesAsync(TestContext.Current.CancellationToken);
+        PixelBuffer late = pending.Requests[0].Complete(99);
+        Assert.False(await next);
+        AssertReleased(late);
+        Assert.Same(displayed, coordinator.State.Image);
+        Assert.Equal(1, coordinator.State.FrameIndex);
+        Assert.Empty(restored.Requests);
+        Assert.True(coordinator.HasFrameSession);
+
+        Task<bool> resume = coordinator.PresentFrameAsync(2, TestContext.Current.CancellationToken);
+        Assert.Single(restored.Requests).Complete(48);
+        Assert.True(await resume);
+        Assert.Equal(2, coordinator.State.FrameIndex);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LateFrameRestorationCannotReplaceNewFileOrItsSession(bool fail)
+    {
+        Session original = new();
+        Session next = new(ImageSequenceKind.Pages);
+        Decoder decoder = new(original, next);
+        using ImageOpenCoordinator coordinator = new(new Picker(), decoder);
+        await OpenFirst(coordinator, original);
+        coordinator.CancelPendingOpen();
+        TaskCompletionSource<IImageFrameSession?> pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        decoder.PendingOpen = pending;
+        Task restore = coordinator.RestoreCurrentFileFramesAsync(TestContext.Current.CancellationToken);
+        Task<bool> open = coordinator.OpenAsync("pages.tiff", TestContext.Current.CancellationToken);
+        next.Requests[0].Complete(51);
+        Assert.True(await open);
+        ImageOpenState state = coordinator.State;
+
+        Session? late = fail ? null : new();
+        if (fail) { pending.SetException(new IOException()); }
+        else { pending.SetResult(late); }
+        await restore;
+        if (late is not null) { Assert.True(late.Disposed); }
+        Assert.Same(state, coordinator.State);
+        Task<bool> seek = coordinator.PresentFrameAsync(1, TestContext.Current.CancellationToken);
+        next.Requests[1].Complete(63);
+        Assert.True(await seek);
+    }
+
     [Fact]
     public async Task NewAnimationWhileFirstFrameDecodesReleasesUncommittedSessionAndPixels()
     {

@@ -12,6 +12,10 @@
   <data name="Command_ActualSize" xml:space="preserve"><value>100%</value></data>
   <data name="Status_Empty" xml:space="preserve"><value>打开图片以开始</value></data>
   <data name="Status_Loading" xml:space="preserve"><value>正在加载图片…</value></data>
+  <data name="Error_FailedPathFormat" xml:space="preserve"><value>{0}（{1}）</value></data>
+  <data name="Open_Retry" xml:space="preserve"><value>重试</value></data>
+  <data name="Open_SkipFailed" xml:space="preserve"><value>跳过此图</value></data>
+  <data name="Open_CancelLoading" xml:space="preserve"><value>取消加载</value></data>
   <data name="Error_FileNotFound" xml:space="preserve"><value>找不到该文件。</value></data>
   <data name="Error_AccessDenied" xml:space="preserve"><value>没有权限访问该文件。</value></data>
   <data name="Error_UnsupportedFormat" xml:space="preserve"><value>不支持这种图片格式或其中的特性。</value></data>
@@ -58,6 +62,8 @@
   <data name="Command_PauseSlideshow" xml:space="preserve"><value>暂停幻灯片 · F6</value></data>
   <data name="Menu_Slideshow" xml:space="preserve"><value>开始幻灯片</value></data>
   <data name="Menu_PauseSlideshow" xml:space="preserve"><value>暂停幻灯片</value></data>
+  <data name="Slideshow_PlayingFormat" xml:space="preserve"><value>幻灯片播放中 · {0} 秒</value></data>
+  <data name="Slideshow_PausedFormat" xml:space="preserve"><value>幻灯片已暂停 · {0} 秒</value></data>
   <data name="Slideshow_Speed" xml:space="preserve"><value>幻灯片间隔</value></data>
   <data name="Slideshow_2Seconds" xml:space="preserve"><value>2 秒</value></data>
   <data name="Slideshow_5Seconds" xml:space="preserve"><value>5 秒</value></data>
@@ -102,6 +108,10 @@
   <data name="Input_NoSupportedFiles" xml:space="preserve"><value>无法从所选项目中打开支持的图片。</value></data>
   <data name="Input_PartiallySkipped" xml:space="preserve"><value>已跳过部分无法打开的项目。</value></data>
   <data name="Input_TooManyFiles" xml:space="preserve"><value>每次最多选择 128 张图片。</value></data>
+  <data name="Drop_Open" xml:space="preserve"><value>松开以打开</value></data>
+  <data name="Drop_OpenImages" xml:space="preserve"><value>松开以打开支持的图片</value></data>
+  <data name="Drop_CheckFolder" xml:space="preserve"><value>正在检查文件夹…</value></data>
+  <data name="Drop_Unsupported" xml:space="preserve"><value>请拖入支持的图片或单个文件夹。</value></data>
   <data name="Settings_Title" xml:space="preserve"><value>设置</value></data>
   <data name="Activation_Failed" xml:space="preserve"><value>正在运行的应用无法接收此次请求。请重试；若窗口无响应，请关闭后重新打开。</value></data>
   <data name="Activation_StartFailed" xml:space="preserve"><value>应用无法启动。请关闭无响应的窗口后重试。</value></data>
@@ -139,7 +149,7 @@
   <data name="Shortcut_Action_ToggleInformation" xml:space="preserve"><value>显示或隐藏文件信息</value></data>
   <data name="Shortcut_Action_ToggleFilmstrip" xml:space="preserve"><value>显示或隐藏缩略图条</value></data>
   <data name="Shortcut_Action_ToggleFullScreen" xml:space="preserve"><value>进入或退出全屏</value></data>
-  <data name="Shortcut_Action_DismissOverlay" xml:space="preserve"><value>停止播放 / 退出全屏 / 隐藏信息</value></data>
+  <data name="Shortcut_Action_DismissOverlay" xml:space="preserve"><value>取消加载 / 停止幻灯片 / 退出全屏 / 隐藏信息</value></data>
   <data name="Shortcut_Action_RevealInExplorer" xml:space="preserve"><value>在资源管理器中定位图片</value></data>
   <data name="Shortcut_Action_ShowShortcutHelp" xml:space="preserve"><value>快捷键帮助</value></data>
   <data name="Shortcut_Key_NumPad0" xml:space="preserve"><value>小键盘 0</value></data>

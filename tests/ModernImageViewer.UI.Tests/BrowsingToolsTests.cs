@@ -155,6 +155,7 @@ public sealed class BrowsingToolsTests
         PixelBuffer? image = model.CurrentImage;
         Task<string?> recycling = model.RecycleCurrentFileAsync(files.First);
         Assert.False(model.CanChangeFile);
+        Assert.False(model.CancelLoadingCommand.CanExecute(null));
         Assert.False(await model.OpenPathAsync(files.Second));
         response.SetResult(ImageFileOperationResult.Unavailable);
         Assert.Equal("File_RecycleFailed", await recycling);

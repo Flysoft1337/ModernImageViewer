@@ -3,6 +3,7 @@ using System.IO;
 using System.Reflection;
 using System.Resources;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -77,6 +78,45 @@ public sealed class FrameBrowsingUiTests
         Assert.True(model.NextCommand.CanExecute(null));
         Assert.Equal(kind == ImageSequenceKind.Animation, model.CanMoveNextFrame);
         Assert.False(model.CanEditStatic);
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    public async Task CancelFileSwitchKeepsSelectedFrameAndPlaybackIntent(int index, bool playing)
+    {
+        Session original = new(ImageSequenceKind.Animation);
+        Session pending = new(ImageSequenceKind.Animation) { HoldFrames = true };
+        Session restored = new(ImageSequenceKind.Animation);
+        ImageBrowseSession browse = new();
+        using ImageOpenCoordinator coordinator = new(new Picker(), new Decoder(original, pending, restored));
+        using MainWindowViewModel model = new(new Localization(), coordinator, browse);
+        string[] files = [Path.GetFullPath("frames.gif"), Path.GetFullPath("next.gif")];
+        Assert.True(await coordinator.OpenCandidatesAsync(files, browse, selection: true, cancellationToken: TestContext.Current.CancellationToken));
+        Assert.True(await model.SeekFrameAsync(index));
+        if (playing) { await model.ToggleAnimationAsync(); }
+        PixelBuffer displayed = model.CurrentImage!;
+
+        Task next = model.NextCommand.ExecuteAsync();
+        Assert.True(model.CancelLoadingCommand.CanExecute(null));
+        await model.CancelLoadingCommand.ExecuteAsync();
+        PixelBuffer late = Assert.Single(pending.Requests).Complete();
+        await next;
+
+        Assert.Throws<ObjectDisposedException>(() => late.Pixels);
+        Assert.False(model.IsLoading);
+        Assert.True(model.NextCommand.CanExecute(null));
+        Assert.Equal(files[0], model.CurrentFilePath);
+        Assert.Equal(1, model.ActiveFrameControllers);
+        Assert.Equal(playing, model.IsAnimationPlaying);
+        if (!playing) { await model.ToggleAnimationAsync(); }
+        Assert.True(model.IsAnimationPlaying);
+        Assert.Equal(index, model.Presentation.FrameIndex);
+        Assert.Same(displayed, model.CurrentImage);
+        Assert.Empty(restored.Requests);
+        Assert.True(await model.MoveFrameAsync(1));
+        Assert.Equal(index + 1, Assert.Single(restored.Requests).Index);
     }
 
     [Fact]
@@ -322,10 +362,13 @@ public sealed class FrameBrowsingUiTests
             window.Show();
             window.Activate();
             Drain(window);
+            Button slideshowButton = (Button)window.FindName("SlideshowStatusButton");
+            Assert.Equal(Visibility.Collapsed, slideshowButton.Visibility);
             OpenSelection(coordinator, browse, "static.png");
             Drain(window);
             Assert.Null(FrameViewportTests.Field<DispatcherTimer>(window, "_frameTimer"));
             Assert.Equal(0, model.ActiveFrameControllers);
+            VerifySlideshowStatus(window, model, themes, localization);
             OpenSelection(coordinator, browse, "frames.gif");
             Drain(window);
             Assert.True(window.IsActive);
@@ -387,6 +430,85 @@ public sealed class FrameBrowsingUiTests
             Assert.Equal(0, model.ActiveFrameControllers);
         }
         finally { window?.Close(); }
+    }
+
+    private static void VerifySlideshowStatus(MainWindow window, MainWindowViewModel model, ThemeService themes,
+        LocalizationService localization)
+    {
+        Button button = (Button)window.FindName("SlideshowStatusButton");
+        TextBlock label = (TextBlock)window.FindName("SlideshowStatusLabel");
+        System.Windows.Shapes.Path icon = (System.Windows.Shapes.Path)window.FindName("SlideshowStatusIcon");
+        ImageViewport viewport = (ImageViewport)window.FindName("Viewport");
+        DispatcherTimer timer = FrameViewportTests.Field<DispatcherTimer>(window, "_slideshowTimer")!;
+        int savedInterval = model.SlideshowSeconds;
+        AppTheme savedTheme = themes.CurrentTheme;
+        string savedCulture = localization.CurrentCulture.Name;
+        try
+        {
+            Assert.True(window.IsCompactLayout);
+            Assert.True(button.IsVisible);
+            themes.Apply(AppTheme.Dark);
+            localization.SetCulture("zh-CN");
+            model.SlideshowSeconds = 10;
+            Drain(window);
+            Assert.Equal("幻灯片已暂停 · 10 秒", label.Text);
+            Assert.Equal("开始幻灯片", AutomationProperties.GetName(button));
+            Assert.Same(window.FindResource("Icon.Play"), icon.Data);
+            Assert.False(timer.IsEnabled);
+            MenuUiRegression.SaveScreenshot(window, "slideshow-paused-dark-zh-CN-720x480");
+
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Drain(window);
+            Assert.True(timer.IsEnabled);
+            Assert.Equal(TimeSpan.FromSeconds(10), timer.Interval);
+            Assert.Equal("幻灯片播放中 · 10 秒", label.Text);
+            Assert.Same(window.FindResource("Icon.Pause"), icon.Data);
+
+            themes.Apply(AppTheme.Light);
+            localization.SetCulture("en-US");
+            model.SlideshowSeconds = 2;
+            Drain(window);
+            Assert.Equal("Slideshow playing · 2 s", label.Text);
+            Assert.Equal(label.Text, AutomationProperties.GetItemStatus(button));
+            Assert.Equal("Pause slideshow", AutomationProperties.GetName(button));
+            Assert.Equal(TimeSpan.FromSeconds(2), timer.Interval);
+            Rect bounds = button.TransformToAncestor(window).TransformBounds(new Rect(button.RenderSize));
+            Assert.InRange(bounds.Right, bounds.Width, window.ActualWidth);
+            Assert.Equal(label.DesiredSize.Width, label.ActualWidth);
+            MenuUiRegression.SaveScreenshot(window, "slideshow-playing-light-en-US-720x480");
+
+            Invoke(window, "ToggleFullScreen");
+            Drain(window);
+            Assert.True(button.Focus());
+            Invoke(window, "OnImmersiveIdle", null, EventArgs.Empty);
+            Assert.True(button.IsVisible);
+            viewport.Focus();
+            Invoke(window, "SetChromeVisible", false);
+            Drain(window);
+            Assert.False(button.IsVisible);
+            Assert.True(timer.IsEnabled);
+
+            KeyEventArgs f6 = new(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), 0, Key.F6)
+            {
+                RoutedEvent = Keyboard.PreviewKeyDownEvent,
+            };
+            Invoke(window, "OnPreviewKeyDown", window, f6);
+            Drain(window);
+            Assert.True(f6.Handled);
+            Assert.True(button.IsVisible);
+            Assert.False(timer.IsEnabled);
+            Assert.Equal("Slideshow paused · 2 s", label.Text);
+        }
+        finally
+        {
+            if (model.IsFullScreen) { Invoke(window, "ToggleFullScreen"); }
+            model.IsSlideshowPlaying = false;
+            model.SlideshowSeconds = savedInterval;
+            themes.Apply(savedTheme);
+            localization.SetCulture(savedCulture);
+            Drain(window);
+            viewport.Focus();
+        }
     }
 
     private static void VerifyContinuousFramesKeepPreviewTimer(MainWindow window, MainWindowViewModel model, Session frames)

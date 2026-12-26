@@ -97,7 +97,10 @@
             </Popup>
           </Grid>
           <ControlTemplate.Triggers>
-            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="MenuBorder" Property="Background" Value="{DynamicResource SurfaceHoverBrush}" /></Trigger>
+            <Trigger Property="IsHighlighted" Value="True">
+              <Setter TargetName="MenuBorder" Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+              <Setter TargetName="MenuBorder" Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="MenuBorder" Property="BorderBrush" Value="{DynamicResource AccentBrush}" /></Trigger>
             <Trigger Property="HasItems" Value="True"><Setter TargetName="SubmenuArrow" Property="Visibility" Value="Visible" /></Trigger>
             <Trigger Property="Icon" Value="{x:Null}"><Setter TargetName="IconPresenter" Property="Visibility" Value="Collapsed" /></Trigger>
@@ -134,8 +137,14 @@
             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
           </Border>
           <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ButtonBorder" Property="Background" Value="{DynamicResource SurfaceHoverBrush}" /></Trigger>
-            <Trigger Property="IsPressed" Value="True"><Setter TargetName="ButtonBorder" Property="Background" Value="{DynamicResource AccentSurfaceBrush}" /></Trigger>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="ButtonBorder" Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+              <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="ButtonBorder" Property="Background" Value="{DynamicResource AccentSurfaceBrush}" />
+              <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+            </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="ButtonBorder" Property="BorderBrush" Value="{DynamicResource AccentBrush}" /></Trigger>
             <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.32" /><Setter Property="Cursor" Value="Arrow" /></Trigger>
           </ControlTemplate.Triggers>

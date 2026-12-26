@@ -5,6 +5,7 @@ namespace ModernImageViewer.Application.Images;
 public sealed partial class ImageOpenCoordinator
 {
     private IImageFrameSession? _frameSession;
+    private CancellationTokenSource? _frameRestoreCancellation;
     private CancellationTokenSource? _frameCancellation;
     private long _frameVersion;
     private bool _frameDetail;
@@ -248,6 +249,8 @@ public sealed partial class ImageOpenCoordinator
 
     private void StopFrameSession()
     {
+        _frameRestoreCancellation?.Cancel();
+        _frameRestoreCancellation = null;
         CancelPendingFrame();
         IImageFrameSession? session = _frameSession;
         _frameSession = null;

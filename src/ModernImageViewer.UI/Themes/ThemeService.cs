@@ -15,6 +15,7 @@ public enum AppTheme
 
 public sealed class ThemeService : IDisposable
 {
+    private const string PalettePath = "pack://application:,,,/ModernImageViewer.UI;component/Themes/Colors";
     private readonly IUserSettingsService? _settings;
 
     public ThemeService(IUserSettingsService? settings = null)
@@ -27,10 +28,9 @@ public sealed class ThemeService : IDisposable
 
     public void Initialize()
     {
-        if (Enum.TryParse(_settings?.Theme, out AppTheme saved) && Enum.IsDefined(saved))
-        {
-            Apply(saved, save: false);
-        }
+        AppTheme theme = Enum.TryParse(_settings?.Theme, out AppTheme saved) && Enum.IsDefined(saved)
+            ? saved : AppTheme.Dark;
+        Apply(theme, save: false);
     }
 
     public void Apply(AppTheme theme, bool save = true)
@@ -42,33 +42,46 @@ public sealed class ThemeService : IDisposable
             catch (System.IO.IOException) { }
             catch (UnauthorizedAccessException) { }
         }
-        bool light = theme == AppTheme.Light || (theme == AppTheme.System && IsSystemLight());
-        string file = light ? "Colors.Light.xaml" : "Colors.xaml";
-        ResourceDictionary colors = new()
-        {
-            Source = new Uri($"pack://application:,,,/ModernImageViewer.UI;component/Themes/{file}", UriKind.Absolute),
-        };
+        RefreshPalette(SystemParameters.HighContrast);
+    }
+
+    internal void RefreshPalette(bool highContrast, bool colorsChanged = false)
+    {
+        string source = highContrast ? PalettePath + ".HighContrast.xaml"
+            : CurrentTheme == AppTheme.Light || (CurrentTheme == AppTheme.System && IsSystemLight())
+                ? PalettePath + ".Light.xaml" : PalettePath + ".xaml";
         var dictionaries = System.Windows.Application.Current.Resources.MergedDictionaries;
         for (int index = 0; index < dictionaries.Count; index++)
         {
-            if (dictionaries[index].Source?.OriginalString.Contains("/Themes/Colors", StringComparison.Ordinal) == true)
+            string? current = dictionaries[index].Source?.OriginalString;
+            if (current?.StartsWith(PalettePath, StringComparison.Ordinal) == true)
             {
-                dictionaries[index] = colors;
+                if (current != source || (highContrast && colorsChanged))
+                {
+                    dictionaries[index] = new ResourceDictionary { Source = new Uri(source) };
+                }
                 return;
             }
         }
 
-        dictionaries.Insert(0, colors);
+        dictionaries.Insert(0, new ResourceDictionary { Source = new Uri(source) });
     }
 
     public void Dispose() => SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
 
     private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
     {
-        var dispatcher = System.Windows.Application.Current?.Dispatcher;
-        if (CurrentTheme == AppTheme.System && dispatcher is { HasShutdownStarted: false })
+        if (e.Category is not (UserPreferenceCategory.Accessibility or UserPreferenceCategory.Color
+            or UserPreferenceCategory.General or UserPreferenceCategory.VisualStyle))
         {
-            dispatcher.InvokeAsync(() => Apply(AppTheme.System, save: false));
+            return;
+        }
+
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is { HasShutdownStarted: false })
+        {
+            dispatcher.InvokeAsync(() => RefreshPalette(SystemParameters.HighContrast,
+                colorsChanged: e.Category == UserPreferenceCategory.Color), System.Windows.Threading.DispatcherPriority.Background);
         }
     }
 

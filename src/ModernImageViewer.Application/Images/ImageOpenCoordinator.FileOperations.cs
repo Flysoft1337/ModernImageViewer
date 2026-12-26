@@ -38,21 +38,20 @@ public sealed partial class ImageOpenCoordinator
 
     public async Task RestoreCurrentFileFramesAsync(CancellationToken cancellationToken = default)
     {
-        if (State is not { Sequence: { } sequence, FilePath: { } path } current || decoder is not IImageFrameDecoder frameDecoder)
+        if (_disposed || _frameSession is not null || _frameRestoreCancellation is not null || cancellationToken.IsCancellationRequested
+            || State is not { Status: ImageOpenStatus.Loaded, Sequence: { } sequence, FilePath: { } path, Image: { } image } current
+            || decoder is not IImageFrameDecoder frameDecoder)
         {
             return;
         }
+        using CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _frameRestoreCancellation = cancellation;
         IImageFrameSession? session = null;
         try
         {
-            session = await frameDecoder.TryOpenFrameSessionAsync(path, cancellationToken);
-            if (_disposed || cancellationToken.IsCancellationRequested) { return; }
-            if (session is not null && session.Info.Kind == sequence.Kind && session.Info.Count == sequence.Count)
-            {
-                _frameSession = session;
-                session = null;
-            }
+            session = await frameDecoder.TryOpenFrameSessionAsync(path, cancellation.Token);
         }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return; }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ImageDecodeException
             or ImageSizeLimitExceededException)
         {
@@ -60,11 +59,22 @@ public sealed partial class ImageOpenCoordinator
         }
         finally
         {
-            session?.Dispose();
+            if (ReferenceEquals(_frameRestoreCancellation, cancellation)) { _frameRestoreCancellation = null; }
         }
-        if (_disposed) { return; }
-        State = _frameSession is null
-            ? current with { Sequence = null, FrameIndex = 0, IsSequenceUnavailable = true }
-            : current with { Sequence = _frameSession.Info };
+        if (cancellation.IsCancellationRequested || !ReferenceEquals(State, current))
+        {
+            session?.Dispose();
+            return;
+        }
+        if (session is null || session.Info.Kind != sequence.Kind || session.Info.Count != sequence.Count
+            || session.Info.Frames[current.FrameIndex].CanvasSize != image.SourceSize
+            || (image.SourceFileStamp is { } stamp && session.FileStamp != stamp))
+        {
+            session?.Dispose();
+            State = current with { Sequence = null, FrameIndex = 0, IsSequenceUnavailable = true };
+            return;
+        }
+        _frameSession = session;
+        State = current with { Sequence = session.Info };
     }
 }

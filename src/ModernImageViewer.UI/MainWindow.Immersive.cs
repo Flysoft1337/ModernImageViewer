@@ -142,8 +142,9 @@ public partial class MainWindow
             || Toolbar.IsMouseOver || InformationPanel.IsMouseOver || Filmstrip.IsMouseOver
             || PreviewStatusOverlay.IsMouseOver || StatusBar.IsMouseOver
             || LoadingOverlay.IsMouseOver || MessageOverlay.IsMouseOver
+            || LoadingOverlay.IsKeyboardFocusWithin || MessageOverlay.IsKeyboardFocusWithin
             || Toolbar.IsKeyboardFocusWithin || InformationPanel.IsKeyboardFocusWithin
-            || Filmstrip.IsKeyboardFocusWithin || PreviewStatusOverlay.IsKeyboardFocusWithin)
+            || Filmstrip.IsKeyboardFocusWithin || PreviewStatusOverlay.IsKeyboardFocusWithin || StatusBar.IsKeyboardFocusWithin)
         {
             return;
         }

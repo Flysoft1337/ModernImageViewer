@@ -12,6 +12,7 @@ public sealed partial class ImageBrowseSession
     private long _revision;
     private long _prepareGeneration;
     private bool _hasCompleteIndex;
+    private int _lastLookupIndex = -1;
 
     public ImageBrowseSession() : this(Enumerate) { }
 
@@ -52,8 +53,8 @@ public sealed partial class ImageBrowseSession
     {
         string fullPath = Path.GetFullPath(path);
         string? directory = Path.GetDirectoryName(fullPath);
-        if (!IsIndexing && _hasCompleteIndex && (!resetSelection || !IsSelection) && FindIndex(fullPath) >= 0
-            && (IsSelection || StringComparer.OrdinalIgnoreCase.Equals(directory, _directory)))
+        if (!IsIndexing && _hasCompleteIndex && (!resetSelection || !IsSelection)
+            && (IsSelection || StringComparer.OrdinalIgnoreCase.Equals(directory, _directory)) && FindIndex(fullPath) >= 0)
         {
             return CurrentSnapshot();
         }
@@ -72,6 +73,11 @@ public sealed partial class ImageBrowseSession
 
     public async Task<string?> FindFirstAsync(string directory, CancellationToken cancellationToken)
     {
+        return (await FindCandidatesAsync(directory, cancellationToken))?.FirstOrDefault();
+    }
+
+    public async Task<string[]?> FindCandidatesAsync(string directory, CancellationToken cancellationToken)
+    {
         string fullDirectory = Path.GetFullPath(directory);
         long preparation = ++_prepareGeneration;
         long revision = _revision;
@@ -85,7 +91,7 @@ public sealed partial class ImageBrowseSession
             return null;
         }
         _prepared = snapshot.Items.Length == 0 ? null : snapshot;
-        return snapshot.Items.FirstOrDefault();
+        return snapshot.Items;
     }
 
     internal bool TryCommitCached(string path, bool resetSelection)
@@ -98,13 +104,19 @@ public sealed partial class ImageBrowseSession
             CommitSnapshot(prepared, fullPath);
             return true;
         }
-        if (!IsIndexing && _hasCompleteIndex && (!resetSelection || !IsSelection) && FindIndex(fullPath) >= 0
-            && (IsSelection || StringComparer.OrdinalIgnoreCase.Equals(directory, _directory)))
+        if (IsIndexing || !_hasCompleteIndex || (resetSelection && IsSelection)
+            || (!IsSelection && !StringComparer.OrdinalIgnoreCase.Equals(directory, _directory)))
         {
-            CommitSnapshot(CurrentSnapshot(), fullPath);
-            return true;
+            return false;
         }
-        return false;
+        int index = FindIndex(fullPath);
+        if (index < 0) { return false; }
+        InvalidateSorting();
+        _prepared = null;
+        CurrentIndex = index;
+        CurrentPath = fullPath;
+        _revision++;
+        return true;
     }
 
     internal long BeginIndexing(string path)
@@ -134,7 +146,7 @@ public sealed partial class ImageBrowseSession
         return true;
     }
 
-    internal void CancelIndexing()
+    public void CancelIndexing()
     {
         if (IsIndexing)
         {
@@ -330,7 +342,20 @@ public sealed partial class ImageBrowseSession
         return fallback is null ? [] : [fallback];
     }
 
-    private int FindIndex(string path) => Array.FindIndex(_items, item => IsSamePath(item, path));
+    public int FindIndex(string path)
+    {
+        // Always validate the hint against the current list, including after a reorder or rescan.
+        bool Matches(int index) => (uint)index < (uint)_items.Length && IsSamePath(_items[index], path);
+        if (Matches(_lastLookupIndex)) { return _lastLookupIndex; }
+        if (Matches(CurrentIndex)) { return CurrentIndex; }
+        if (Matches(CurrentIndex + 1)) { return _lastLookupIndex = CurrentIndex + 1; }
+        if (Matches(CurrentIndex - 1)) { return _lastLookupIndex = CurrentIndex - 1; }
+        for (int index = 0; index < _items.Length; index++)
+        {
+            if (IsSamePath(_items[index], path)) { return _lastLookupIndex = index; }
+        }
+        return -1;
+    }
     private static bool IsSamePath(string left, string right) => StringComparer.OrdinalIgnoreCase.Equals(left, right);
     internal sealed record BrowseSnapshot(string? Directory, string[] Items, bool IsSelection,
         BrowseSortMode SortMode = BrowseSortMode.Name, bool SortDescending = false, FileSortEntry[]? Entries = null);

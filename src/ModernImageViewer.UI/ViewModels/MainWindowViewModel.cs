@@ -38,6 +38,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
     private long? _fileLength;
     private DateTime? _modified;
     private string? _messageKey;
+    private string? _retryFolderPath;
     private PixelRect? _visibleRegion;
     private PixelBuffer? _informationImage;
     private Guid? _informationSourceIdentity;
@@ -65,6 +66,9 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         InitializePreferences();
         _selectedLanguage = FindCurrentLanguage();
         OpenCommand = new AsyncRelayCommand(PickInputAsync);
+        RetryOpenCommand = new AsyncRelayCommand(RetryFailedOpenAsync, () => CanRetryFailedOpen);
+        SkipFailedOpenCommand = new AsyncRelayCommand(SkipFailedOpenAsync, () => CanSkipFailedOpen);
+        CancelLoadingCommand = new AsyncRelayCommand(CancelLoadingAsync, () => CanCancelLoading, allowConcurrent: true);
         PasteFilesCommand = new AsyncRelayCommand(PasteFilesAsync, () => _imageClipboard is not null || _clipboardFiles is not null);
         CopyPreviewCommand = new AsyncRelayCommand(() => CopyImageAsync(false), () => CanCopyImage);
         CopyOriginalCommand = new AsyncRelayCommand(() => CopyImageAsync(true), () => CanCopyOriginal);
@@ -85,7 +89,10 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         : _messageKey is not null ? Text(_messageKey) : _coordinator.State.Status switch
         {
             ImageOpenStatus.Loading => Text("Status_Loading"),
-            ImageOpenStatus.Error => Text($"Error_{_coordinator.State.Error}"),
+            ImageOpenStatus.Error => _coordinator.State.PendingPath is { } failedPath
+                ? string.Format(_localization.CurrentCulture, Text("Error_FailedPathFormat"),
+                    Text($"Error_{_coordinator.State.Error}"), Path.GetFileName(failedPath))
+                : Text($"Error_{_coordinator.State.Error}"),
             _ => string.Empty,
         };
 
@@ -135,6 +142,8 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
     public string OpenFolderLabel => Text("Command_OpenFolder");
     public string SlideshowLabel => Text(IsSlideshowPlaying ? "Command_PauseSlideshow" : "Command_Slideshow");
     public string SlideshowMenuLabel => Text(IsSlideshowPlaying ? "Menu_PauseSlideshow" : "Menu_Slideshow");
+    public string SlideshowStatusText => string.Format(_localization.CurrentCulture,
+        Text(IsSlideshowPlaying ? "Slideshow_PlayingFormat" : "Slideshow_PausedFormat"), SlideshowSeconds);
     public string ExifLabel => Text("Information_Exif");
     public string Slideshow2Label => Text("Slideshow_2Seconds");
     public string Slideshow5Label => Text("Slideshow_5Seconds");
@@ -152,6 +161,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
             OnPropertyChanged();
             OnPropertyChanged(nameof(SlideshowLabel));
             OnPropertyChanged(nameof(SlideshowMenuLabel));
+            OnPropertyChanged(nameof(SlideshowStatusText));
         }
     }
     public int SlideshowSeconds
@@ -163,6 +173,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
             if (_slideshowSeconds == seconds) { return; }
             _slideshowSeconds = seconds;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(SlideshowStatusText));
             SaveBrowsingPreferences();
         }
     }
@@ -229,6 +240,56 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         && (Presentation.Sequence is null || _coordinator.HasFrameSession);
     public string RefineLabel => Text("Preview_Refine");
     public string CancelLabel => Text("Preview_Cancel");
+    public string RetryOpenLabel => Text("Open_Retry");
+    public string SkipFailedOpenLabel => Text("Open_SkipFailed");
+    public string CancelLoadingLabel => Text("Open_CancelLoading");
+    private bool HasFolderError => _messageKey is "Error_FolderReadFailed" or "Error_FolderAccessDenied";
+    public bool CanRetryFailedOpen => !_disposed && !IsLoading && !IsSorting && !_browseSession.IsIndexing
+        && (HasFolderError || (_messageKey is null && Presentation is { Status: ImageOpenStatus.Error, PendingPath: not null }));
+    public bool CanSkipFailedOpen => CanRetryFailedOpen && !HasFolderError && HasImage && _browseSession.Count > 1
+        && _navigationTarget is { } target && _browseSession.FindIndex(target) >= 0;
+    public bool CanCancelLoading => !_disposed && !IsChangingFile && IsLoading;
+    public AsyncRelayCommand RetryOpenCommand { get; }
+    public AsyncRelayCommand SkipFailedOpenCommand { get; }
+    public AsyncRelayCommand CancelLoadingCommand { get; }
+
+    private Task RetryFailedOpenAsync()
+    {
+        if (!CanRetryFailedOpen) { return Task.CompletedTask; }
+        if (HasFolderError)
+        {
+            return _retryFolderPath is { } folder ? OpenFolderAsync(folder) : RefreshFolderAsync();
+        }
+        return OpenPathAsync(Presentation.PendingPath!);
+    }
+
+    private Task SkipFailedOpenAsync()
+    {
+        if (!CanSkipFailedOpen) { return Task.CompletedTask; }
+        int index = NavigationIndex;
+        int next = index < _browseSession.Count - 1 ? index + 1 : index - 1;
+        return OpenPathAsync(_browseSession.Items[next]);
+    }
+
+    private async Task CancelLoadingAsync()
+    {
+        if (!CanCancelLoading) { return; }
+        IsSlideshowPlaying = false;
+        CancelFolderWork();
+        _coordinator.CancelPendingOpen();
+        UpdateBrowseItems();
+        NotifyAll();
+        await RestoreFrameSessionAsync();
+    }
+
+    private async Task RestoreFrameSessionAsync()
+    {
+        if (Presentation.Sequence is not null && !_coordinator.HasFrameSession)
+        {
+            await _coordinator.RestoreCurrentFileFramesAsync();
+            if (!_disposed) { NotifyAll(); }
+        }
+    }
     public string PreviewStatusText => Text(IsRefining ? "Preview_Refining"
         : Presentation.Region is not null && Presentation.RefinementError == ImageOpenError.None ? "Preview_RegionReady"
         : Presentation.RefinementError == ImageOpenError.UnsupportedFormat ? "Preview_RegionUnsupported"
@@ -283,7 +344,8 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
 
     public PixelBuffer? CurrentImage => _coordinator.State.Image;
     public bool HasImage => CurrentImage is not null;
-    public bool IsLoading => IsChangingFile || _isIndexingFolder || _coordinator.State.Status == ImageOpenStatus.Loading;
+    public bool IsLoading => IsChangingFile || _isIndexingFolder || (_refreshCancellation is not null && _browseSession.IsIndexing)
+        || _coordinator.State.Status == ImageOpenStatus.Loading;
     public bool CanMovePrevious => !IsChangingFile && !IsSorting && !_browseSession.IsIndexing && NavigationIndex > 0;
     public bool CanMoveNext => !IsChangingFile && !IsSorting && !_browseSession.IsIndexing && NavigationIndex >= 0 && NavigationIndex < _browseSession.Count - 1;
 
@@ -312,7 +374,6 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         if (IsChangingFile) { return false; }
         NotifyBrowsingOpenRequested();
         CancelFolderWork();
-        _refreshCancellation?.Cancel();
         _navigationTarget = Path.GetFullPath(path);
         long version = _inputVersion;
         try { return await _coordinator.OpenCandidatesAsync([path], _browseSession); }
@@ -320,14 +381,8 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         {
             if (version == _inputVersion)
             {
-                // Keep a failed target as the next direction key's anchor, without
-                // changing the displayed file or committing an unreadable entry.
-                if (_coordinator.State is not { Status: ImageOpenStatus.Error, PendingPath: { } failed }
-                    || !StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(failed), _navigationTarget))
-                {
-                    _navigationTarget = null;
-                }
-                NotifyAll();
+                // Loaded already published the committed index. Keep only a failed navigation anchor.
+                if (Presentation.Status != ImageOpenStatus.Error) { _navigationTarget = null; }
             }
         }
     }
@@ -364,7 +419,6 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         NotifyBrowsingOpenRequested();
         IsSlideshowPlaying = false;
         CancelFolderWork();
-        _refreshCancellation?.Cancel();
         _coordinator.CancelPendingOpen();
         InvalidateBrowsingCache();
         long version = _inputVersion;
@@ -420,6 +474,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
             {
                 _folderCancellation = null;
                 if (!_disposed) { OnPropertyChanged(nameof(CanChangeFile)); }
+                await RestoreFrameSessionAsync();
             }
             cancellation.Dispose();
         }
@@ -433,12 +488,12 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         NotifyAll();
         try
         {
-            string? first = await _browseSession.FindFirstAsync(directory, token);
+            string[]? candidates = await _browseSession.FindCandidatesAsync(directory, token);
             if (version != _inputVersion || token.IsCancellationRequested)
             {
                 return false;
             }
-            if (first is null)
+            if (candidates is null || candidates.Length == 0)
             {
                 if (!HasImage)
                 {
@@ -449,14 +504,14 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
                 return false;
             }
             _isIndexingFolder = false;
-            return await _coordinator.OpenCandidatesAsync([first], _browseSession,
+            return await _coordinator.OpenCandidatesAsync(candidates, _browseSession,
                 resetSelection: true, cancellationToken: token);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
             if (!_disposed && version == _inputVersion && !token.IsCancellationRequested)
             {
-                ShowMessage(exception is IOException ? "Error_FolderReadFailed" : "Error_FolderAccessDenied");
+                ShowMessage(exception is IOException ? "Error_FolderReadFailed" : "Error_FolderAccessDenied", directory);
             }
             return false;
         }
@@ -482,7 +537,6 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
             return;
         }
         CancelFolderWork();
-        _refreshCancellation?.Cancel();
         using CancellationTokenSource cancellation = new();
         _refreshCancellation = cancellation;
         long version = _inputVersion;
@@ -516,10 +570,11 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         }
         finally
         {
-            if (ReferenceEquals(_refreshCancellation, cancellation)) { _refreshCancellation = null; }
-            if (!_disposed)
+            if (ReferenceEquals(_refreshCancellation, cancellation))
             {
+                _refreshCancellation = null;
                 NotifyAll();
+                await RestoreFrameSessionAsync();
             }
         }
     }
@@ -538,9 +593,6 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         CancelBrowsingTools();
         _refinementCancellation?.Cancel();
         CancelFolderWork();
-        _refreshCancellation?.Cancel();
-        _refreshCancellation?.Dispose();
-        _refreshCancellation = null;
         _fileInformationCancellation?.Cancel();
         _fileInformationCancellation?.Dispose();
         _fileInformationCancellation = null;
@@ -556,6 +608,12 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         CancelBrowsingTools();
         CancelClipboardWrite();
         _inputVersion++;
+        if (_refreshCancellation is { } refresh)
+        {
+            _refreshCancellation = null;
+            refresh.Cancel();
+            _browseSession.CancelIndexing();
+        }
         _folderCancellation?.Cancel();
         _folderCancellation?.Dispose();
         _folderCancellation = null;
@@ -569,11 +627,16 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         }
     }
 
-    public void ShowMessage(string? resourceKey)
+    public void ShowMessage(string? resourceKey, string? retryFolderPath = null)
     {
         _messageKey = resourceKey;
+        _retryFolderPath = retryFolderPath;
         OnPropertyChanged(nameof(StatusText));
         OnPropertyChanged(nameof(HasStatusMessage));
+        OnPropertyChanged(nameof(CanRetryFailedOpen));
+        OnPropertyChanged(nameof(CanSkipFailedOpen));
+        RetryOpenCommand.RaiseCanExecuteChanged();
+        SkipFailedOpenCommand.RaiseCanExecuteChanged();
     }
 
     internal void ClearMessage(string resourceKey)
@@ -588,7 +651,6 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         if (_disposed) { return; }
         IsSlideshowPlaying = false;
         CancelFolderWork();
-        _refreshCancellation?.Cancel();
         _coordinator.CancelPendingOpen();
         using CancellationTokenSource cancellation = new();
         _folderCancellation = cancellation;
@@ -604,6 +666,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
             {
                 _folderCancellation = null;
                 if (!_disposed) { OnPropertyChanged(nameof(CanChangeFile)); }
+                await RestoreFrameSessionAsync();
             }
         }
     }
@@ -636,6 +699,31 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
     private void OnCoordinatorPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         UpdateFramePlayback(_coordinator.State);
+        if (e.PropertyName == nameof(ImageOpenCoordinator.State)
+            && Presentation is { Status: ImageOpenStatus.Loading, Sequence: null })
+        {
+            // The displayed pixels, metadata and thumbnail list still belong to the previous file.
+            _messageKey = null;
+            OnPropertyChanged(nameof(Presentation));
+            OnPropertyChanged(nameof(CurrentRequestId));
+            OnPropertyChanged(nameof(IsLoading));
+            OnPropertyChanged(nameof(StatusText));
+            OnPropertyChanged(nameof(HasStatusMessage));
+            OnPropertyChanged(nameof(ShowPreviewStatus));
+            OnPropertyChanged(nameof(CanRefine));
+            OnPropertyChanged(nameof(CanCancelLoading));
+            OnPropertyChanged(nameof(CanRetryFailedOpen));
+            OnPropertyChanged(nameof(CanSkipFailedOpen));
+            OnPropertyChanged(nameof(CanChangeFile));
+            OnPropertyChanged(nameof(CanReveal));
+            OnPropertyChanged(nameof(CanSort));
+            OnPropertyChanged(nameof(CanCopyImage));
+            OnPropertyChanged(nameof(CanCopyOriginal));
+            OnPropertyChanged(nameof(CanMovePrevious));
+            OnPropertyChanged(nameof(CanMoveNext));
+            NotifyCommandStates();
+            return;
+        }
         if (e.PropertyName == nameof(ImageOpenCoordinator.State)
             && _coordinator.State is { Status: ImageOpenStatus.Loaded, Image: not null, Source: not null } imageState
             && _informationSourceIdentity == imageState.Source.Identity
@@ -706,15 +794,22 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         const int visibleCount = 9;
         int start = Math.Clamp(_browseSession.CurrentIndex - (visibleCount / 2), 0, Math.Max(0, _browseSession.Count - visibleCount));
         int count = Math.Min(visibleCount, _browseSession.Count - start);
-        if (_browseItems.Length == count && _browseItems.Select((item, offset) =>
-            item.FilePath == _browseSession.Items[start + offset] && item.Index == start + offset
-            && item.IsCurrent == (start + offset == _browseSession.CurrentIndex)).All(matches => matches))
+        bool unchanged = _browseItems.Length == count;
+        for (int offset = 0; unchanged && offset < count; offset++)
         {
-            return;
+            int index = start + offset;
+            BrowseItem item = _browseItems[offset];
+            unchanged = item.Index == index && item.IsCurrent == (index == _browseSession.CurrentIndex)
+                && item.FilePath == _browseSession.Items[index];
         }
-        _browseItems = _browseSession.Items.Skip(start).Take(visibleCount)
-            .Select((path, offset) => new BrowseItem(path, start + offset, start + offset == _browseSession.CurrentIndex))
-            .ToArray();
+        if (unchanged) { return; }
+        BrowseItem[] items = new BrowseItem[count];
+        for (int offset = 0; offset < count; offset++)
+        {
+            int index = start + offset;
+            items[offset] = new BrowseItem(_browseSession.Items[index], index, index == _browseSession.CurrentIndex);
+        }
+        _browseItems = items;
     }
 
     private async Task ReadFileInformationAsync()
@@ -816,8 +911,16 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
     private void NotifyAll()
     {
         OnPropertyChanged(string.Empty);
+        NotifyCommandStates();
+    }
+
+    private void NotifyCommandStates()
+    {
         PreviousCommand.RaiseCanExecuteChanged();
         NextCommand.RaiseCanExecuteChanged();
+        RetryOpenCommand.RaiseCanExecuteChanged();
+        SkipFailedOpenCommand.RaiseCanExecuteChanged();
+        CancelLoadingCommand.RaiseCanExecuteChanged();
         CopyPreviewCommand.RaiseCanExecuteChanged();
         CopyOriginalCommand.RaiseCanExecuteChanged();
     }

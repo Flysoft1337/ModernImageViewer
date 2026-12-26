@@ -16,10 +16,8 @@ public sealed partial class MainWindowViewModel
         {
             if (_navigationTarget is { } pending)
             {
-                for (int index = 0; index < _browseSession.Count; index++)
-                {
-                    if (StringComparer.OrdinalIgnoreCase.Equals(_browseSession.Items[index], pending)) { return index; }
-                }
+                int index = _browseSession.FindIndex(pending);
+                if (index >= 0) { return index; }
             }
             return _browseSession.CurrentIndex;
         }

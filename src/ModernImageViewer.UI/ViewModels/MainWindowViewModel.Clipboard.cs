@@ -67,7 +67,6 @@ public sealed partial class MainWindowViewModel
             InvalidateBrowsingCache();
             IsSlideshowPlaying = false;
             CancelFolderWork();
-            _refreshCancellation?.Cancel();
             using CancellationTokenSource cancellation = new();
             _folderCancellation = cancellation;
             OnPropertyChanged(nameof(CanChangeFile));

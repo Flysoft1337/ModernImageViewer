@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 
 using ModernImageViewer.Application.Images;
@@ -25,6 +26,32 @@ public sealed class ClipboardFileServiceTests
         data.Value = "not a file list";
         Assert.Empty(service.ReadFiles());
         Assert.Empty(new WindowsClipboardFileService(() => null).ReadFiles());
+    }
+
+    [Fact]
+    public async Task DragPreviewKeepsMixedListsAndSingleFoldersAndRejectsUnsupportedDrops()
+    {
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("viewer.drop.");
+        try
+        {
+            string text = Path.Combine(folder.FullName, "notes.txt");
+            File.WriteAllText(text, "notes");
+            string[] mixed = [text, folder.FullName, Path.Combine(folder.FullName, "photo.PNG")];
+            FileOnlyData data = new(mixed);
+            Assert.Equal(mixed, (await FileDropPreview.ReadAsync(data, DragDropEffects.Copy)).Paths);
+            Assert.Empty((await FileDropPreview.ReadAsync(data, DragDropEffects.Move)).Paths);
+            data.Value = new[] { folder.FullName };
+            Assert.Equal(folder.FullName, Assert.Single((await FileDropPreview.ReadAsync(data, DragDropEffects.Copy)).Paths));
+            data.Value = new[] { text };
+            Assert.Empty((await FileDropPreview.ReadAsync(data, DragDropEffects.Copy)).Paths);
+            data.Value = new[] { text, folder.FullName };
+            Assert.Empty((await FileDropPreview.ReadAsync(data, DragDropEffects.Copy)).Paths);
+            data.Value = Enumerable.Repeat(mixed[2], OpenRequest.MaximumPaths + 1).ToArray();
+            FileDropPreview oversized = await FileDropPreview.ReadAsync(data, DragDropEffects.Copy);
+            Assert.Empty(oversized.Paths);
+            Assert.Equal("Input_TooManyFiles", oversized.MessageKey);
+        }
+        finally { folder.Delete(recursive: true); }
     }
 
     // Any accidental image conversion, format enumeration or second-format read fails the test.

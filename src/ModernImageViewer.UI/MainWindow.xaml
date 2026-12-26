@@ -8,7 +8,8 @@
         WindowStyle="None" Background="{DynamicResource WindowBackgroundBrush}"
         Foreground="{DynamicResource PrimaryTextBrush}" FontFamily="Segoe UI Variable, Segoe UI"
         UseLayoutRounding="True" SnapsToDevicePixels="True"
-        AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop" PreviewKeyDown="OnPreviewKeyDown"
+        AllowDrop="True" PreviewDragEnter="OnDragOver" PreviewDragOver="OnDragOver"
+        PreviewDragLeave="OnDragLeave" PreviewDrop="OnDrop" PreviewKeyDown="OnPreviewKeyDown"
         WindowStartupLocation="CenterScreen">
   <Window.Resources>
     <Style x:Key="ToolbarInputStyle" TargetType="TextBox">
@@ -181,8 +182,27 @@
                     AutomationProperties.Name="{Binding CancelLabel}" />
           </StackPanel>
         </Border>
-        <Border x:Name="LoadingOverlay" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="20" Padding="16,10" CornerRadius="10" Background="{DynamicResource SurfaceBrush}" ><Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding IsLoading}" Value="True" /><Condition Binding="{Binding IsChromeVisible, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" /></MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible" /></MultiDataTrigger></Style.Triggers></Style></Border.Style><StackPanel Orientation="Horizontal"><ProgressBar Width="56" Height="3" IsIndeterminate="True" VerticalAlignment="Center" /><TextBlock Text="{Binding StatusText}" Margin="12,0,0,0" Foreground="{DynamicResource PrimaryTextBrush}" /></StackPanel></Border>
-        <Border x:Name="MessageOverlay" HorizontalAlignment="Left" VerticalAlignment="Top" Padding="14,9" CornerRadius="10" Background="{DynamicResource SurfaceBrush}" ><Border.Style><Style TargetType="Border"><Setter Property="Margin" Value="20" /><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding ShowPreviewStatus}" Value="True"><Setter Property="Margin" Value="20,90,20,20" /></DataTrigger><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding HasStatusMessage}" Value="True" /><Condition Binding="{Binding IsChromeVisible, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" /></MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible" /></MultiDataTrigger></Style.Triggers></Style></Border.Style><TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" MaxWidth="300" Foreground="{DynamicResource PrimaryTextBrush}" AutomationProperties.LiveSetting="Polite" /></Border>
+        <Border x:Name="LoadingOverlay" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="20" Padding="16,10" CornerRadius="10" Background="{DynamicResource SurfaceBrush}" ><Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding IsLoading}" Value="True" /><Condition Binding="{Binding IsChromeVisible, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" /></MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible" /></MultiDataTrigger></Style.Triggers></Style></Border.Style>
+          <StackPanel Orientation="Horizontal">
+            <ProgressBar Width="56" Height="3" IsIndeterminate="True" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding StatusText}" Margin="12,0,0,0" Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center" />
+            <Button Style="{StaticResource ToolbarButtonStyle}" Content="{Binding CancelLoadingLabel}" Margin="8,0,0,0"
+                    Command="{Binding CancelLoadingCommand}" Visibility="{Binding CanCancelLoading, Converter={StaticResource BooleanToVisibilityConverter}}"
+                    AutomationProperties.Name="{Binding CancelLoadingLabel}" AutomationProperties.AcceleratorKey="Esc" />
+          </StackPanel>
+        </Border>
+        <Border x:Name="MessageOverlay" HorizontalAlignment="Left" VerticalAlignment="Top" Padding="14,9" CornerRadius="10" Background="{DynamicResource SurfaceBrush}" ><Border.Style><Style TargetType="Border"><Setter Property="Margin" Value="20" /><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding ShowPreviewStatus}" Value="True"><Setter Property="Margin" Value="20,90,20,20" /></DataTrigger><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding HasStatusMessage}" Value="True" /><Condition Binding="{Binding IsChromeVisible, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" /></MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible" /></MultiDataTrigger></Style.Triggers></Style></Border.Style>
+          <StackPanel>
+            <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" MaxWidth="340" Foreground="{DynamicResource PrimaryTextBrush}" AutomationProperties.LiveSetting="Polite" />
+            <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding CanRetryFailedOpen, Converter={StaticResource BooleanToVisibilityConverter}}">
+              <Button Style="{StaticResource ToolbarButtonStyle}" Content="{Binding RetryOpenLabel}" Command="{Binding RetryOpenCommand}"
+                      AutomationProperties.Name="{Binding RetryOpenLabel}" />
+              <Button Style="{StaticResource ToolbarButtonStyle}" Content="{Binding SkipFailedOpenLabel}" Command="{Binding SkipFailedOpenCommand}"
+                      AutomationProperties.Name="{Binding SkipFailedOpenLabel}"
+                      Visibility="{Binding CanSkipFailedOpen, Converter={StaticResource BooleanToVisibilityConverter}}" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
         <Border x:Name="Toolbar" HorizontalAlignment="Center" VerticalAlignment="Bottom" Padding="8,5" CornerRadius="14" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
           <Border.Style><Style TargetType="Border"><Setter Property="Margin" Value="12,0,12,20" /><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers>
             <MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding HasImage}" Value="True" /><Condition Binding="{Binding IsChromeVisible, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" /></MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible" /></MultiDataTrigger>
@@ -301,8 +321,65 @@
       <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ClipToBounds="True" Visibility="{Binding HasImage, Converter={StaticResource BooleanToVisibilityConverter}}"><TextBlock Text="{Binding DimensionsText}" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" /><TextBlock Text="{Binding FormatText}" Margin="16,0" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" /><TextBlock Text="{Binding FileSizeText}" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding IsCompactLayout, RelativeSource={RelativeSource AncestorType=Window}}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock></StackPanel>
         <TextBlock Grid.Column="1" Text="{Binding PositionText}" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" />
-        <TextBlock Grid.Column="2" Text="{Binding KeyboardHint}" TextTrimming="CharacterEllipsis" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding IsCompactLayout, RelativeSource={RelativeSource AncestorType=Window}}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
+        <Grid Grid.Column="2">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+          <TextBlock Text="{Binding KeyboardHint}" TextTrimming="CharacterEllipsis" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}">
+            <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding IsCompactLayout, RelativeSource={RelativeSource AncestorType=Window}}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+          </TextBlock>
+          <Button x:Name="SlideshowStatusButton" Grid.Column="1" MinHeight="26" Margin="10,2,0,2" Padding="8,2"
+                  Visibility="{Binding CanPlaySlideshow, Converter={StaticResource BooleanToVisibilityConverter}}"
+                  Click="OnSlideshowClick" ToolTip="{Binding SlideshowLabel}"
+                  AutomationProperties.Name="{Binding SlideshowMenuLabel}" AutomationProperties.ItemStatus="{Binding SlideshowStatusText}"
+                  AutomationProperties.AcceleratorKey="F6">
+            <Button.Style>
+              <Style TargetType="Button" BasedOn="{StaticResource ToolbarButtonStyle}">
+                <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsSlideshowPlaying}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource AccentSurfaceBrush}" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Button.Style>
+            <StackPanel Orientation="Horizontal">
+              <Path x:Name="SlideshowStatusIcon" Width="13" Height="13" Margin="0,0,6,0">
+                <Path.Style>
+                  <Style TargetType="Path" BasedOn="{StaticResource IconStyle}">
+                    <Setter Property="Data" Value="{StaticResource Icon.Play}" />
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding IsSlideshowPlaying}" Value="True"><Setter Property="Data" Value="{StaticResource Icon.Pause}" /></DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Path.Style>
+              </Path>
+              <TextBlock x:Name="SlideshowStatusLabel" Text="{Binding SlideshowStatusText}" VerticalAlignment="Center" FontSize="11" />
+            </StackPanel>
+          </Button>
+        </Grid>
       </Grid>
     </Border>
+    <ContentPresenter x:Name="DropHint" Grid.RowSpan="4" IsHitTestVisible="False" Visibility="Collapsed" Margin="10">
+      <ContentPresenter.ContentTemplate>
+        <DataTemplate>
+          <Border x:Name="Outline" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="2" CornerRadius="14">
+            <Border HorizontalAlignment="Center" VerticalAlignment="Center" Padding="20,14" CornerRadius="10"
+                    Background="{DynamicResource SurfaceBrush}" BorderThickness="1" BorderBrush="{Binding BorderBrush, ElementName=Outline}">
+              <StackPanel Orientation="Horizontal">
+                <Path x:Name="Glyph" Style="{StaticResource IconStyle}" Data="{StaticResource Icon.Open}" Width="22" Height="22"
+                      Stroke="{Binding BorderBrush, ElementName=Outline}" Margin="0,0,12,0" />
+                <TextBlock Text="{Binding Message}" Foreground="{DynamicResource PrimaryTextBrush}" FontSize="15" FontWeight="SemiBold"
+                           VerticalAlignment="Center" MaxWidth="360" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+              </StackPanel>
+            </Border>
+          </Border>
+          <DataTemplate.Triggers>
+            <DataTrigger Binding="{Binding Rejected}" Value="True">
+              <Setter TargetName="Outline" Property="BorderBrush" Value="{DynamicResource DangerBrush}" />
+              <Setter TargetName="Glyph" Property="Data" Value="{StaticResource Icon.Close}" />
+            </DataTrigger>
+          </DataTemplate.Triggers>
+        </DataTemplate>
+      </ContentPresenter.ContentTemplate>
+    </ContentPresenter>
   </Grid>
 </Window>

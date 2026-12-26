@@ -196,6 +196,7 @@ public sealed class MainWindowViewModelTests
                 };
                 using ImageOpenCoordinator coordinator = new(new FixedFilePicker(null), decoder);
                 using Themes.ThemeService themes = new();
+                VerifySystemPalette(app, themes);
                 MemorySettings preferences = new();
                 preferences.SaveWindowPlacement(new(100000, -100000, 1280, 820));
                 LocalizationService localization = new(preferences);
@@ -307,6 +308,37 @@ public sealed class MainWindowViewModelTests
         {
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
         }
+    }
+
+    private static void VerifySystemPalette(System.Windows.Application app, Themes.ThemeService themes)
+    {
+        var dictionaries = app.Resources.MergedDictionaries;
+        var dark = dictionaries[0];
+        themes.Initialize();
+        Assert.Equal(Themes.AppTheme.Dark, themes.CurrentTheme);
+        if (!System.Windows.SystemParameters.HighContrast) { Assert.Same(dark, dictionaries[0]); }
+
+        themes.RefreshPalette(highContrast: true);
+        var contrast = dictionaries[0];
+        Assert.Equal(dark.Count, contrast.Count);
+        foreach (object key in dark.Keys)
+        {
+            Assert.IsType(dark[key].GetType(), contrast[key]);
+        }
+        Assert.Equal(System.Windows.SystemColors.WindowColor, ((System.Windows.Media.SolidColorBrush)app.FindResource("CanvasBrush")).Color);
+        Assert.Equal(System.Windows.SystemColors.HighlightColor, ((System.Windows.Media.SolidColorBrush)app.FindResource("AccentBrush")).Color);
+        themes.RefreshPalette(highContrast: true);
+        Assert.Same(contrast, dictionaries[0]);
+        themes.RefreshPalette(highContrast: true, colorsChanged: true);
+        Assert.NotSame(contrast, dictionaries[0]);
+
+        themes.Apply(Themes.AppTheme.Light);
+        themes.RefreshPalette(highContrast: true);
+        Assert.Equal(Themes.AppTheme.Light, themes.CurrentTheme);
+        themes.RefreshPalette(highContrast: false);
+        Assert.EndsWith("/Colors.Light.xaml", dictionaries[0].Source.OriginalString, StringComparison.Ordinal);
+        Assert.Equal(ThemeResourceFiles.Length, dictionaries.Count);
+        themes.Initialize();
     }
 
     private static void DrainBindings(MainWindow window)

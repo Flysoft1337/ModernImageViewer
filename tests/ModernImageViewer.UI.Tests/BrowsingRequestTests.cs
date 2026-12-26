@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
 
@@ -11,6 +12,177 @@ namespace ModernImageViewer.UI.Tests;
 
 public sealed class BrowsingRequestTests
 {
+    [Fact]
+    public async Task OpeningFolderSkipsUnreadableFirstImageAndKeepsFullNavigationList()
+    {
+        using Files files = new();
+        ImageBrowseSession session = new((_, _, _) => files.Paths);
+        using ImageOpenCoordinator coordinator = new(new NullPicker(), new FirstFileFailsDecoder(files.Paths[0]));
+        using MainWindowViewModel model = new(new Localization(), coordinator, session);
+
+        Assert.True(await model.OpenFolderAsync(Path.GetDirectoryName(files.Paths[0])!));
+
+        Assert.Equal(files.Paths[1], model.CurrentFilePath);
+        Assert.Equal(files.Paths, session.Items);
+        Assert.Equal(1, session.CurrentIndex);
+        Assert.Empty(model.StatusText);
+    }
+
+    [Fact]
+    public async Task FailedImageCanBeRetriedAndNamesTheFailedFile()
+    {
+        using Files files = new();
+        DelayedDecoder decoder = new();
+        ImageBrowseSession session = new();
+        using ImageOpenCoordinator coordinator = new(new NullPicker(), decoder);
+        using MainWindowViewModel model = new(new Localization(), coordinator, session);
+        Assert.True(await model.OpenPathAsync(files.Paths[0]));
+        await coordinator.WaitForIndexingAsync(TestContext.Current.CancellationToken);
+
+        Task<bool> failed = model.OpenPathAsync(files.Paths[1]);
+        decoder.Pending[0].Completion.SetException(new ImageDecodeException(ImageOpenError.CorruptFile));
+        Assert.False(await failed);
+        Assert.Contains(Path.GetFileName(files.Paths[1]), model.StatusText);
+        Assert.True(model.CanRetryFailedOpen);
+
+        Task retry = model.RetryOpenCommand.ExecuteAsync();
+        await WaitUntil(() => decoder.Pending.Count == 2);
+        decoder.Pending[1].Completion.SetResult(Pixels());
+        await retry;
+
+        Assert.Equal(files.Paths[1], model.CurrentFilePath);
+        Assert.False(model.CanRetryFailedOpen);
+        Assert.Empty(model.StatusText);
+    }
+
+    [Fact]
+    public async Task SkipFailedImageOpensTheNextFileInTheFolder()
+    {
+        using Files files = new();
+        DelayedDecoder decoder = new();
+        ImageBrowseSession session = new();
+        using ImageOpenCoordinator coordinator = new(new NullPicker(), decoder);
+        using MainWindowViewModel model = new(new Localization(), coordinator, session);
+        Assert.True(await model.OpenPathAsync(files.Paths[0]));
+        await coordinator.WaitForIndexingAsync(TestContext.Current.CancellationToken);
+
+        Task<bool> failed = model.OpenPathAsync(files.Paths[1]);
+        decoder.Pending[0].Completion.SetException(new ImageDecodeException(ImageOpenError.CorruptFile));
+        Assert.False(await failed);
+
+        Task skip = model.SkipFailedOpenCommand.ExecuteAsync();
+        await WaitUntil(() => decoder.Pending.Count == 2);
+        decoder.Pending[1].Completion.SetResult(Pixels());
+        await skip;
+
+        Assert.Equal(files.Paths[2], model.CurrentFilePath);
+        Assert.Empty(model.StatusText);
+    }
+
+    [Fact]
+    public async Task FailedExternalFileCannotSkipIntoThePreviousDirectory()
+    {
+        using Files files = new();
+        using Files external = new();
+        ImageBrowseSession session = new();
+        using ImageOpenCoordinator coordinator = new(new NullPicker(), new FirstFileFailsDecoder(external.Paths[1]));
+        using MainWindowViewModel model = new(new Localization(), coordinator, session);
+        Assert.True(await model.OpenFolderAsync(Path.GetDirectoryName(files.Paths[0])!));
+
+        Assert.False(await model.OpenInputAsync(external.Paths[1]));
+
+        Assert.True(model.RetryOpenCommand.CanExecute(null));
+        Assert.False(model.SkipFailedOpenCommand.CanExecute(null));
+        await model.SkipFailedOpenCommand.ExecuteAsync();
+        Assert.Equal(files.Paths[0], model.CurrentFilePath);
+        Assert.Equal(files.Paths, session.Items);
+        model.ShowMessage("Clipboard_NoFiles");
+        Assert.False(model.RetryOpenCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task CancelLoadingPreservesDisplayedImageAndResetsNavigationBeforeDecoderReturns()
+    {
+        using Files files = new();
+        DelayedDecoder decoder = new();
+        ImageBrowseSession session = new();
+        using ImageOpenCoordinator coordinator = new(new NullPicker(), decoder);
+        using MainWindowViewModel model = new(new Localization(), coordinator, session);
+        Assert.True(await model.OpenPathAsync(files.Paths[0]));
+        PixelBuffer original = model.CurrentImage!;
+        await coordinator.WaitForIndexingAsync(TestContext.Current.CancellationToken);
+
+        ConcurrentQueue<string?> notifications = new();
+        model.PropertyChanged += (_, args) => notifications.Enqueue(args.PropertyName);
+        Task<bool> opening = model.OpenPathAsync(files.Paths[1]);
+        Assert.DoesNotContain(notifications, string.IsNullOrEmpty);
+        Assert.Contains(nameof(model.IsLoading), notifications);
+        Assert.Contains(nameof(model.CanCancelLoading), notifications);
+        Assert.Contains(nameof(model.Presentation), notifications);
+        Assert.True(model.CancelLoadingCommand.CanExecute(null));
+        await model.CancelLoadingCommand.ExecuteAsync();
+        Assert.True(decoder.Pending[0].Token.IsCancellationRequested);
+        Assert.Same(original, model.CurrentImage);
+        Assert.Equal(files.Paths[0], model.CurrentFilePath);
+        Assert.Empty(model.StatusText);
+
+        Task next = model.NextCommand.ExecuteAsync();
+        Assert.Equal(files.Paths[1], decoder.Pending[1].Path);
+        PixelBuffer stale = Pixels();
+        decoder.Pending[0].Completion.SetResult(stale);
+        Assert.False(await opening);
+        Assert.Throws<ObjectDisposedException>(() => stale.Pixels);
+        Assert.Same(original, model.CurrentImage);
+        decoder.Pending[1].Completion.SetResult(Pixels());
+        await next;
+        Assert.Equal(files.Paths[1], model.CurrentFilePath);
+    }
+
+    [Fact]
+    public async Task CancelRefreshWhileEnumerationIsBlockedKeepsTheCurrentSnapshot()
+    {
+        using Files files = new();
+        using ManualResetEventSlim entered = new();
+        using ManualResetEventSlim release = new();
+        int scans = 0;
+        CancellationToken refreshToken = default;
+        ImageBrowseSession session = new((_, _, token) =>
+        {
+            if (Interlocked.Increment(ref scans) == 1) { return files.Paths; }
+            refreshToken = token;
+            entered.Set();
+            release.Wait(TestContext.Current.CancellationToken);
+            return [files.Paths[3]];
+        });
+        using ImageOpenCoordinator coordinator = new(new NullPicker(), new FirstFileFailsDecoder(files.Paths[0]));
+        using MainWindowViewModel model = new(new Localization(), coordinator, session);
+        Assert.True(await model.OpenFolderAsync(Path.GetDirectoryName(files.Paths[0])!));
+        PixelBuffer? image = model.CurrentImage;
+        IReadOnlyList<string> items = session.Items;
+
+        Task refresh = model.RefreshFolderAsync();
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+            Assert.True(model.IsLoading);
+            Assert.True(model.CancelLoadingCommand.CanExecute(null));
+            await model.CancelLoadingCommand.ExecuteAsync();
+            Assert.True(refreshToken.IsCancellationRequested);
+            Assert.False(model.IsLoading);
+            Assert.False(model.CancelLoadingCommand.CanExecute(null));
+            Assert.True(model.NextCommand.CanExecute(null));
+        }
+        finally
+        {
+            release.Set();
+            await refresh;
+        }
+        Assert.Same(image, model.CurrentImage);
+        Assert.Same(items, session.Items);
+        Assert.Equal(files.Paths[1], model.CurrentFilePath);
+        Assert.Empty(model.StatusText);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -40,10 +212,14 @@ public sealed class BrowsingRequestTests
         Assert.False(model.IsSlideshowPlaying);
         Assert.True(model.NextCommand.CanExecute(null));
         failure = null;
-        Task<bool> retry = model.OpenFolderAsync(directory);
+        Assert.True(model.RetryOpenCommand.CanExecute(null));
+        Assert.False(model.SkipFailedOpenCommand.CanExecute(null));
+        Task retry = model.RetryOpenCommand.ExecuteAsync();
         await WaitUntil(() => decoder.Pending.Count == 1);
+        Assert.Equal(files.Paths[0], decoder.Pending[0].Path);
         decoder.Pending[0].Completion.SetResult(Pixels());
-        Assert.True(await retry);
+        await retry;
+        Assert.False(model.RetryOpenCommand.CanExecute(null));
         Assert.False(model.HasStatusMessage);
         Assert.Throws<ObjectDisposedException>(() => image.Pixels);
     }
@@ -59,7 +235,8 @@ public sealed class BrowsingRequestTests
         DelayedDecoder decoder = new();
         using ImageOpenCoordinator coordinator = new(new NullPicker(), decoder);
         using MainWindowViewModel model = new(new Localization(), coordinator, session);
-        Assert.True(await model.OpenFolderAsync(Path.GetDirectoryName(files.Paths[0])!));
+        Assert.True(await model.OpenPathAsync(files.Paths[2]));
+        await coordinator.WaitForIndexingAsync(TestContext.Current.CancellationToken);
         PixelBuffer image = model.CurrentImage!;
         IReadOnlyList<string> items = session.Items;
         model.IsSlideshowPlaying = true;
@@ -69,16 +246,20 @@ public sealed class BrowsingRequestTests
 
         Assert.Same(image, model.CurrentImage);
         Assert.Same(items, session.Items);
-        Assert.Equal(0, session.CurrentIndex);
+        Assert.Equal(2, session.CurrentIndex);
         Assert.False(session.IsIndexing);
         Assert.False(model.IsLoading);
         Assert.False(model.IsSlideshowPlaying);
         Assert.Equal(accessDenied ? "Error_FolderAccessDenied" : "Error_FolderReadFailed", model.StatusText);
         failure = null;
-        Task retry = model.RefreshFolderAsync();
+        Assert.True(model.RetryOpenCommand.CanExecute(null));
+        Assert.False(model.SkipFailedOpenCommand.CanExecute(null));
+        Task retry = model.RetryOpenCommand.ExecuteAsync();
         await WaitUntil(() => decoder.Pending.Count == 1);
+        Assert.Equal(files.Paths[2], decoder.Pending[0].Path);
         decoder.Pending[0].Completion.SetResult(Pixels());
         await retry;
+        Assert.False(model.RetryOpenCommand.CanExecute(null));
         Assert.False(model.HasStatusMessage);
         Assert.Equal(files.Paths, session.Items);
         Assert.True(model.NextCommand.CanExecute(null));
@@ -91,13 +272,14 @@ public sealed class BrowsingRequestTests
     public async Task OlderFolderOrRefreshErrorCannotReplaceNewerPictureOrMessage(bool refresh)
     {
         using Files files = new();
+        using Files other = new();
+        string target = refresh ? other.Paths[2] : files.Paths[2];
         using ManualResetEventSlim entered = new();
         using ManualResetEventSlim release = new();
         using ManualResetEventSlim newIndexEntered = new();
         using ManualResetEventSlim releaseNewIndex = new();
-        bool blockNewIndex = false;
         int failOnce = 0;
-        ImageBrowseSession session = new((_, _, _) =>
+        ImageBrowseSession session = new((folder, _, _) =>
         {
             if (Interlocked.Exchange(ref failOnce, 0) == 1)
             {
@@ -106,10 +288,11 @@ public sealed class BrowsingRequestTests
                 release.Wait(TestContext.Current.CancellationToken);
                 throw new IOException();
             }
-            if (Volatile.Read(ref blockNewIndex))
+            if (folder == Path.GetDirectoryName(other.Paths[0]))
             {
                 newIndexEntered.Set();
                 releaseNewIndex.Wait(TestContext.Current.CancellationToken);
+                return other.Paths;
             }
             return files.Paths;
         });
@@ -123,24 +306,23 @@ public sealed class BrowsingRequestTests
         try
         {
             Assert.True(entered.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
-            Volatile.Write(ref blockNewIndex, refresh);
-            Task<bool> newer = model.OpenPathAsync(files.Paths[2]);
+            Task<bool> newer = model.OpenPathAsync(target);
             await WaitUntil(() => decoder.Pending.Count == 1);
             PixelBuffer latest = Pixels();
             decoder.Pending[0].Completion.SetResult(latest);
             Assert.True(await newer);
             if (refresh)
             {
-                // A superseded F5 was indexing, so the new file must rebuild its
-                // own directory index. Loading the pixels does not finish it.
+                // Loading pixels in a different directory starts its own independent index.
                 Assert.True(newIndexEntered.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
                 Assert.True(session.IsIndexing);
+                Assert.False(model.CanCancelLoading);
             }
             model.ShowMessage("Clipboard_NoFiles");
             release.Set();
             await older;
             Assert.Same(latest, model.CurrentImage);
-            Assert.Equal(files.Paths[2], model.CurrentFilePath);
+            Assert.Equal(target, model.CurrentFilePath);
             if (refresh)
             {
                 Assert.True(session.IsIndexing);
@@ -178,10 +360,13 @@ public sealed class BrowsingRequestTests
         Directory.CreateDirectory(missing);
         string path = Path.Combine(missing, "one.png");
         File.WriteAllBytes(path, []);
-        Task<bool> retry = model.OpenFolderAsync(missing);
+        Assert.True(model.RetryOpenCommand.CanExecute(null));
+        Task retry = model.RetryOpenCommand.ExecuteAsync();
         await WaitUntil(() => decoder.Pending.Count == 1);
+        Assert.Equal(path, decoder.Pending[0].Path);
         decoder.Pending[0].Completion.SetResult(Pixels());
-        Assert.True(await retry);
+        await retry;
+        Assert.False(model.RetryOpenCommand.CanExecute(null));
         Assert.Equal(path, model.CurrentFilePath);
         Assert.Equal(1, session.Count);
         Assert.False(model.HasStatusMessage);
@@ -375,12 +560,19 @@ public sealed class BrowsingRequestTests
             return completion.Task;
         }
     }
+    private sealed class FirstFileFailsDecoder(string failedPath) : IImageDecoder
+    {
+        public Task<PixelBuffer> DecodeAsync(string path, CancellationToken cancellationToken) =>
+            StringComparer.OrdinalIgnoreCase.Equals(path, failedPath)
+                ? Task.FromException<PixelBuffer>(new ImageDecodeException(ImageOpenError.CorruptFile))
+                : Task.FromResult(Pixels());
+    }
     private sealed class Localization : ILocalizationService
     {
         public event EventHandler? CultureChanged { add { } remove { } }
         public CultureInfo CurrentCulture => CultureInfo.GetCultureInfo("en-US");
         public IReadOnlyList<SupportedLanguage> SupportedLanguages { get; } = [new("en-US", "English")];
-        public string GetString(string name) => name;
+        public string GetString(string name) => name == "Error_FailedPathFormat" ? "{0} ({1})" : name;
         public void Initialize() { }
         public void SetCulture(string cultureName) { }
     }

@@ -7,6 +7,7 @@ public sealed partial class MainWindowViewModel
 {
     private FramePlaybackController? _framePlayback;
     private Guid? _frameSourceIdentity;
+    private Guid? _pausedAnimationSource;
     private bool _framePresentationAvailable = true;
     private bool _framePulsePending;
     private int? _frameNavigationTarget;
@@ -169,13 +170,18 @@ public sealed partial class MainWindowViewModel
         {
             _framePlayback = new FramePlaybackController(info);
             _framePlayback.SetSuspended(!_framePresentationAvailable);
-            _framePlayback.Play();
+            if (state.FrameIndex > 0) { _framePlayback.Seek(state.FrameIndex); }
+            if (_pausedAnimationSource != _frameSourceIdentity) { _framePlayback.Play(); }
         }
     }
 
     private void StopFramePlayback()
     {
-        _framePlayback?.Pause();
+        if (_framePlayback is { } playback)
+        {
+            _pausedAnimationSource = playback.IsPlaying ? null : _frameSourceIdentity;
+            playback.Pause();
+        }
         _framePlayback = null;
         _frameSourceIdentity = null;
         _frameNavigationTarget = null;

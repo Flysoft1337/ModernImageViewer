@@ -56,7 +56,7 @@ public sealed partial class ImageOpenCoordinator
         {
             if (!_disposed && version == Volatile.Read(ref _requestVersion) && !token.IsCancellationRequested)
             {
-                State = previous with { Status = ImageOpenStatus.Error, Error = MapError(exception) };
+                State = previous with { Status = ImageOpenStatus.Error, PendingPath = null, Error = MapError(exception) };
             }
             return false;
         }
